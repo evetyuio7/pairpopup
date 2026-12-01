@@ -19,6 +19,7 @@ jobs:
           tar -xJf /tmp/pulse-v2.tar.xz
           test -f app/src/main/java/com/pairpulse/app/Dashboard.java
           python3 apply-v3.py
+          python3 apply-v4.py
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
