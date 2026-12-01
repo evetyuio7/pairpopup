@@ -249,3 +249,63 @@ edit(p,'int height(){return dp(expanded?(controller==null?76:116):pref().getInt(
 edit(p,'signature="";expanded=false;controller=null;','signature="";buttonSignature="";expanded=false;notifications=false;selectedKey="";controller=null;')
 # Ensure normal notification viewer does not render until user double taps.
 print("V4 applied: aliases, app actions, notification triggers and viewer; original Bluetooth renderer hash unchanged.")
+
+# V4 reliability pass: queue overlapping Bluetooth events without touching the renderer.
+original=mon.read_text()
+renderer=original[original.index(" LinearLayout v=new LinearLayout(this);v.setOrientation(1);"):original.index(" @Override public void onDestroy()")]
+art=original[original.index(" static class BudArt extends View"):]
+edit(mon," final Handler handler=new Handler(Looper.getMainLooper());",''' static MonitorService current;
+ final java.util.ArrayDeque<String> pending=new java.util.ArrayDeque<>();
+ final Handler handler=new Handler(Looper.getMainLooper());
+ final Runnable drain=new Runnable(){public void run(){
+   if(current!=MonitorService.this)return;
+   if(!Settings.canDrawOverlays(MonitorService.this)){pending.clear();return;}
+   if(card==null&&!pending.isEmpty())show(pending.removeFirst(),false);
+   if(!pending.isEmpty())handler.postDelayed(this,220);
+ }};
+ void offer(String name){if(pending.size()>=8)pending.removeFirst();pending.addLast(name);handler.removeCallbacks(drain);drain.run();}
+ static boolean showing(){MonitorService s=current;return s!=null&&(s.card!=null||!s.pending.isEmpty());}
+''')
+edit(mon,"show(DeviceProfiles.label(MonitorService.this,d),false);","offer(DeviceProfiles.label(MonitorService.this,d));")
+edit(mon,"super.onCreate();wm=(WindowManager)","super.onCreate();current=this;wm=(WindowManager)")
+edit(mon,"public void onDestroy(){remove();","public void onDestroy(){if(current==this)current=null;pending.clear();handler.removeCallbacks(drain);remove();")
+final=mon.read_text()
+assert final[final.index(" LinearLayout v=new LinearLayout(this);v.setOrientation(1);"):final.index(" @Override public void onDestroy()")]==renderer
+assert final[final.index(" static class BudArt extends View"):]==art
+p=j/"PulseService.java"
+edit(p,'if(!PulsePrefs.enabled(this,key)||SystemClock.elapsedRealtime()','if(MonitorService.showing()||!PulsePrefs.enabled(this,key)||SystemClock.elapsedRealtime()')
+# Create device-specific shortcut presets with a reusable MacroDroid trigger.
+p=j/"ShortcutStudio.java"
+edit(p,'ArrayList<String> targets=new ArrayList<>(Collections.nCopies(names.size(),""));','''ArrayList<String> targets=new ArrayList<>(Collections.nCopies(names.size(),""));
+ for(BluetoothDevice dev:DeviceProfiles.devices(this)){try{names.add("Connect "+DeviceProfiles.label(this,dev)+" via MacroDroid");kinds.add("bt_device");targets.add(dev.getAddress());}catch(Exception ignored){}}''')
+edit(p,'String t=ti.get(tr.getSelectedItemPosition());if(kinds.get(n).equals("none")','''String t=ti.get(tr.getSelectedItemPosition());
+ if(kinds.get(n).equals("bt_device")&&t.isEmpty()){
+   String target=targets.get(n);String dn=names.get(n).replaceFirst("^Connect ","").replaceFirst(" via MacroDroid$","");
+   JSONArray triggers=IslandActions.read(this,"trigger_profiles");String triggerId="connect:"+target;
+   if(IslandActions.trigger(this,triggerId)==null){JSONObject generated=new JSONObject();generated.put("id",triggerId);generated.put("title","PulseOS: Connect Bluetooth");generated.put("body",dn);triggers.put(generated);IslandActions.save(this,"trigger_profiles",triggers);}
+   t=triggerId;
+ }
+ if(kinds.get(n).equals("none")''')
+edit(p,'(t.isEmpty()?"":" + "+tn.get(tr.getSelectedItemPosition()))','(t.isEmpty()?"":tr.getSelectedItemPosition()==0?" + auto-generated trigger":" + "+tn.get(tr.getSelectedItemPosition()))')
+edit(p,'Bluetooth buttons open Android\\u0027s Bluetooth settings, or can send a trigger to MacroDroid','Bluetooth buttons open Android\\u0027s Bluetooth settings, or can send a trigger to MacroDroid') if False else None
+p=j/"IslandActions.java"
+edit(p,'case "bt":launch(c,new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));break;','case "bt":launch(c,new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));break;\n case "bt_device":if(id.isEmpty()||trigger(c,id)==null)launch(c,new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));break;')
+# Detect swipes based on distance as well as speed. Cancel the tap detector when a swipe completes.
+p=j/"Island.java"
+edit(p,'GestureDetector gestures; boolean notifications;','GestureDetector gestures; float touchX,touchY; boolean notifications;')
+edit(p,'View.OnTouchListener touch=(w,e)->gestures.onTouchEvent(e);','''View.OnTouchListener touch=(w,e)->{
+            if(e.getActionMasked()==MotionEvent.ACTION_DOWN){touchX=e.getRawX();touchY=e.getRawY();}
+            if(e.getActionMasked()==MotionEvent.ACTION_UP){
+                float dx=e.getRawX()-touchX,dy=e.getRawY()-touchY;
+                if(Math.max(Math.abs(dx),Math.abs(dy))>dp(32)){
+                    MotionEvent cancel=MotionEvent.obtain(e);cancel.setAction(MotionEvent.ACTION_CANCEL);gestures.onTouchEvent(cancel);cancel.recycle();
+                    if(Math.abs(dx)>Math.abs(dy)){if(notifications)navigate(dx<0?1:-1);}
+                    else if(dy<0)closeViewer();else if(notifications)dismissCurrent();
+                    return true;
+                }
+            }
+            gestures.onTouchEvent(e);return true;
+        };''')
+# If a disabled idle setting was explicitly selected in V3, preserve that choice;
+# otherwise the new default keeps the pill available on the launcher.
+print("V4 polish applied: queued Bluetooth cards and original renderer verified; device-specific triggers and distance-based swipes ready.")
