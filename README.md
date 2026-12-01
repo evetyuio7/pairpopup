@@ -6,3 +6,5 @@ The shade hides on lock, and the persistent foreground notification can stop the
 MacroDroid/PulseOS: launch the separate PulseStack Shade launcher entry (com.pulsestack.app.OpenShade), or use an explicit activity intent to it. This opens the custom shade when unlocked and overlay permission is granted.
 Brightness opens settings unless user explicitly grants modify-system-settings permission. Quick controls open Android settings rather than bypassing platform restrictions.
 Build: Gradle 8.9, JDK 17, Android SDK 35. This app is a separate install from PairPulse/PulseOS.
+
+Per-app rules: choose grouped, individual, or excluded from PulseStack for installed launcher apps and apps with current eligible notifications. Exclusions never cancel the original notifications.

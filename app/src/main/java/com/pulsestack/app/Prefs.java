@@ -21,5 +21,6 @@ final class Prefs {
  static void toast(Context c,String s){Toast.makeText(c,s,Toast.LENGTH_SHORT).show();}
  static boolean listener(Context c){return c.getSystemService(android.app.NotificationManager.class).isNotificationListenerAccessGranted(new ComponentName(c,StackListener.class));}
  static void open(Context c,Intent i){try{c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));}catch(Exception e){toast(c,"Action unavailable");}}
+ static boolean ungrouped(Context c,String pkg){return p(c).getStringSet("ungrouped",java.util.Collections.emptySet()).contains(pkg);}
  static boolean excluded(Context c,String pkg){return p(c).getStringSet("excluded",java.util.Collections.emptySet()).contains(pkg);}
 }

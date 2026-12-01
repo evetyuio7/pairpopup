@@ -104,7 +104,7 @@ public class ShadeService extends Service {
   summary.setText(l==null?"Notification access not connected":data.size()+" notifications");
   if(data.isEmpty()){TextView empty=Prefs.text(this,l==null?"Grant notification access in PulseStack settings.":"All caught up",17,Prefs.secondary(this));empty.setGravity(Gravity.CENTER);empty.setPadding(dp(16),dp(64),dp(16),dp(16));list.addView(empty);return;}
   LinkedHashMap<String,ArrayList<StatusBarNotification>> groups=new LinkedHashMap<>();
-  for(StatusBarNotification n:data){String key=p().getBoolean("group",true)?n.getPackageName():n.getKey();groups.computeIfAbsent(key,k->new ArrayList<>()).add(n);}
+  for(StatusBarNotification n:data){String key=p().getBoolean("group",true)&&!Prefs.ungrouped(this,n.getPackageName())?n.getPackageName():n.getKey();groups.computeIfAbsent(key,k->new ArrayList<>()).add(n);}
   expanded.retainAll(groups.keySet());
   for(Map.Entry<String,ArrayList<StatusBarNotification>> e:groups.entrySet()){
    String key=e.getKey();ArrayList<StatusBarNotification> ns=e.getValue();
