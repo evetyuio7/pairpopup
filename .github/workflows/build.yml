@@ -18,6 +18,7 @@ jobs:
           echo 'b378e4a4b67da263140d8e7205be0a4b8508aa09090954752bc6c6eb937a7140  /tmp/pulse-v2.tar.xz' | sha256sum -c -
           tar -xJf /tmp/pulse-v2.tar.xz
           test -f app/src/main/java/com/pairpulse/app/Dashboard.java
+          python3 apply-v3.py
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
