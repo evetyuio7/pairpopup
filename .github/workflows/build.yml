@@ -14,7 +14,10 @@ jobs:
         run: |
           unzip -o PairPulse-source.zip
           mv PairPulse/* .
-          ls -R | head -50
+          base64 -d PulseOS-V2-delta.b64 > /tmp/pulse-v2.tar.xz
+          echo 'b378e4a4b67da263140d8e7205be0a4b8508aa09090954752bc6c6eb937a7140  /tmp/pulse-v2.tar.xz' | sha256sum -c -
+          tar -xJf /tmp/pulse-v2.tar.xz
+          test -f app/src/main/java/com/pairpulse/app/Dashboard.java
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
