@@ -1,10 +1,5 @@
-# PulseStack 1.0
-Independent Android notification shade. Package com.pulsestack.app, Android 12+.
-Grant display-over-apps, notification access, and notification posting. Start the engine, then drag down on the small top-side handle. Tap a stack to expand; swipe horizontally on an individual card to dismiss it. Clear group requires two taps. Swipe up on the header or tap Close to exit. The original Android shade is never intercepted or automatically cleared.
-Notification text previews are opt-in; notification data remains in memory, no network permission, no notification history. Protected and ongoing notifications are excluded; excluded apps stay in the original notification shade. App actions use original content intents; inline reply and custom notification actions remain in the native shade.
-The shade hides on lock, and the persistent foreground notification can stop the service. Optional boot start may be restricted by OEM.
-MacroDroid/PulseOS: launch the separate PulseStack Shade launcher entry (com.pulsestack.app.OpenShade), or use an explicit activity intent to it. This opens the custom shade when unlocked and overlay permission is granted.
-Brightness opens settings unless user explicitly grants modify-system-settings permission. Quick controls open Android settings rather than bypassing platform restrictions.
-Build: Gradle 8.9, JDK 17, Android SDK 35. This app is a separate install from PairPulse/PulseOS.
-
-Per-app rules: choose grouped, individual, or excluded from PulseStack for installed launcher apps and apps with current eligible notifications. Exclusions never cancel the original notifications.
+# PulseStack 1.1
+Standalone notification shade, Android 12+. The PulseStack Shade launcher opens a normal Activity, without overlay or notification permissions; grant notification access to see live notifications. Enable the engine for the floating gesture handle. Original Android notifications remain intact except on explicit dismissal. Back, ×, bottom close button, and upward header/edge gestures close the shade.
+The live media card uses Android media sessions, shows artwork, title, artist, playback position, supported controls and seek. No placeholder settings shortcuts; optional brightness slider only appears when permission is granted.
+Optional lock-screen entry via the engine's persistent notification, subject to OS/OEM restrictions and user lock-screen notification settings. The real keyguard remains in control; no private notification contents or dismissal, media controls, or app actions while locked. The handle stays off the lock screen. Screen off closes the shade. No network access or saved notification content.
+Build with Gradle 8.9, SDK 35, Java 17. Independent of PulseOS.

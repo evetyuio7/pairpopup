@@ -11,7 +11,7 @@ public class StackListener extends NotificationListenerService {
  @Override public void onDestroy(){if(live==this)live=null;changed();super.onDestroy();}
  @Override public void onNotificationPosted(StatusBarNotification n){changed();}
  @Override public void onNotificationRemoved(StatusBarNotification n){changed();}
- void changed(){ShadeService s=ShadeService.live;if(s!=null)s.scheduleRefresh();}
+ void changed(){OpenShade a=OpenShade.live;if(a!=null)a.scheduleRefresh();}
  static boolean eligible(StatusBarNotification n){
   if(n==null||!n.isClearable()||n.isOngoing())return false;
   String pkg=n.getPackageName().toLowerCase(Locale.ROOT);
@@ -28,5 +28,5 @@ public class StackListener extends NotificationListenerService {
   try{StatusBarNotification[] ns=getActiveNotifications();if(ns!=null)for(StatusBarNotification n:ns)if(eligible(n)&&!Prefs.excluded(this,n.getPackageName()))out.add(n);}catch(Exception ignored){}
   out.sort((a,b)->Long.compare(b.getPostTime(),a.getPostTime()));return out;
  }
- void dismiss(String k){try{for(StatusBarNotification n:snapshot())if(n.getKey().equals(k)){cancelNotification(k);return;}}catch(Exception ignored){}}
+ void dismiss(String k){if(getSystemService(android.app.KeyguardManager.class).isKeyguardLocked())return;try{for(StatusBarNotification n:snapshot())if(n.getKey().equals(k)){cancelNotification(k);return;}}catch(Exception ignored){}}
 }
