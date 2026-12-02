@@ -17,19 +17,23 @@ public class OpenShade extends Activity {
  final Handler h=new Handler(Looper.getMainLooper());
  LinearLayout panel,list; ScrollView scroll; TextView clock,date,summary; MediaPanel media;
  final Set<String> expanded=new HashSet<>();
- boolean closing=false,wasLocked=false,receiverRegistered=false;
+ boolean closing=false,wasLocked=false,receiverRegistered=false,foreground=false,startupFailed=false;
  String confirmGroup="";long confirmUntil=0;
  int dp(float n){return Prefs.dp(this,n);}
  android.content.SharedPreferences p(){return Prefs.p(this);}
- boolean locked(){return getSystemService(KeyguardManager.class).isKeyguardLocked();}
- final Runnable refresh=()->render();
- final Runnable tick=new Runnable(){public void run(){boolean k=locked();if(k!=wasLocked){wasLocked=k;expanded.clear();confirmGroup="";render();}updateClock();if(media!=null)media.update(k);h.postDelayed(this,700);}};
- final BroadcastReceiver screen=new BroadcastReceiver(){public void onReceive(Context c,Intent i){if(Intent.ACTION_SCREEN_OFF.equals(i.getAction())){if(panel!=null)panel.setVisibility(View.INVISIBLE);finish();}else if(Intent.ACTION_USER_PRESENT.equals(i.getAction())){wasLocked=locked();render();if(media!=null)media.update(wasLocked);}}};
- @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);boolean allow=p().getBoolean("lock_entry",false);setShowWhenLocked(allow);if(locked()&&!allow){finish();return;}live=this;wasLocked=locked();show();
-  IntentFilter f=new IntentFilter(Intent.ACTION_SCREEN_OFF);f.addAction(Intent.ACTION_USER_PRESENT);if(Build.VERSION.SDK_INT>=33)registerReceiver(screen,f,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(screen,f);receiverRegistered=true;
+ boolean locked(){KeyguardManager k=getSystemService(KeyguardManager.class);return k==null||k.isDeviceLocked()||k.isKeyguardLocked();}
+ final Runnable refresh=()->safeRender();
+ final Runnable tick=new Runnable(){public void run(){if(!foreground||closing||isFinishing())return;try{boolean k=locked();if(k!=wasLocked){wasLocked=k;expanded.clear();confirmGroup="";safeRender();}updateClock();if(media!=null)media.update(k);}catch(RuntimeException e){android.util.Log.e("PulseStack","Live update failed",e);}h.postDelayed(this,700);}};
+ final BroadcastReceiver screen=new BroadcastReceiver(){public void onReceive(Context c,Intent i){if(Intent.ACTION_SCREEN_OFF.equals(i.getAction())){if(!getSystemService(PowerManager.class).isInteractive())redact();}else if(Intent.ACTION_USER_PRESENT.equals(i.getAction())&&foreground){wasLocked=locked();safeRender();if(media!=null)media.update(wasLocked);}}};
+ @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+ live=this;try{setShowWhenLocked(p().getBoolean("lock_entry",false));wasLocked=locked();show();}catch(RuntimeException e){startupFallback(e);}
+ try{IntentFilter f=new IntentFilter(Intent.ACTION_SCREEN_OFF);f.addAction(Intent.ACTION_USER_PRESENT);if(Build.VERSION.SDK_INT>=33)registerReceiver(screen,f,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(screen,f);receiverRegistered=true;}catch(RuntimeException e){android.util.Log.w("PulseStack","Screen receiver unavailable",e);}
  }
- @Override protected void onResume(){super.onResume();wasLocked=locked();render();h.removeCallbacks(tick);h.post(tick);}
- @Override protected void onPause(){h.removeCallbacks(tick);if(panel!=null&&locked()){expanded.clear();render();if(media!=null)media.update(true);}super.onPause();}
+ @Override protected void onResume(){super.onResume();foreground=true;if(closing||isFinishing())return;wasLocked=locked();safeRender();h.removeCallbacks(tick);h.post(tick);}
+ @Override protected void onPause(){foreground=false;h.removeCallbacks(tick);redact();super.onPause();}
+ void redact(){if(list!=null)list.removeAllViews();if(summary!=null)summary.setText("Notifications hidden");if(media!=null)media.reset();expanded.clear();confirmGroup="";}
+ void safeRender(){if(startupFailed||!foreground||closing||isFinishing())return;try{render();}catch(RuntimeException e){android.util.Log.e("PulseStack","Notification render failed",e);redact();if(list!=null)list.addView(Prefs.text(this,"Unable to load notifications. Reopen shade or check access.",15,Prefs.secondary(this)),margin());}}
+ void startupFallback(RuntimeException e){startupFailed=true;android.util.Log.e("PulseStack","Shade startup failed",e);redact();panel=null;list=null;scroll=null;media=null;clock=null;date=null;summary=null;LinearLayout fallback=new LinearLayout(this);fallback.setOrientation(1);fallback.setPadding(dp(24),dp(60),dp(24),dp(24));fallback.setBackgroundColor(0xff151e2e);TextView title=new TextView(this);title.setText("PulseStack");title.setTextSize(30);title.setTextColor(0xfff1f4fa);fallback.addView(title);TextView info=new TextView(this);info.setText("The shade could not start. Open settings or close this screen.");info.setTextColor(0xffb2bfd3);fallback.addView(info);Button setup=new Button(this);setup.setText("Open settings");setup.setOnClickListener(v->{if(!locked())launch(new Intent(this,MainActivity.class));});fallback.addView(setup);Button close=new Button(this);close.setText("Close");close.setOnClickListener(v->finish());fallback.addView(close);setContentView(fallback);}
  @Override protected void onDestroy(){if(live==this)live=null;h.removeCallbacksAndMessages(null);if(receiverRegistered)try{unregisterReceiver(screen);}catch(Exception ignored){}super.onDestroy();}
  @Override public void onBackPressed(){close(true);}
  void scheduleRefresh(){h.removeCallbacks(refresh);h.postDelayed(refresh,120);}
@@ -57,12 +61,12 @@ public class OpenShade extends Activity {
   summary=Prefs.text(this,"",12,Prefs.secondary(this));header.addView(summary);
   View.OnTouchListener up=new View.OnTouchListener(){float sy;public boolean onTouch(View w,MotionEvent e){if(e.getActionMasked()==MotionEvent.ACTION_DOWN){sy=e.getRawY();return true;}if(e.getActionMasked()==MotionEvent.ACTION_UP){if(sy-e.getRawY()>dp(35))close(true);return true;}return true;}};
   header.setOnTouchListener(up);grip.setOnTouchListener(up);clock.setOnTouchListener(up);date.setOnTouchListener(up);heading.setOnTouchListener(up);
-  media=new MediaPanel(this);v.addView(media,new LinearLayout.LayoutParams(-1,-2));if(p().getBoolean("brightness",true)&&Settings.System.canWrite(this))addBrightness(v);
+  try{media=new MediaPanel(this);v.addView(media,new LinearLayout.LayoutParams(-1,-2));}catch(RuntimeException e){media=null;android.util.Log.w("PulseStack","Media panel unavailable",e);}try{if(p().getBoolean("brightness",true)&&Settings.System.canWrite(this))addBrightness(v);}catch(RuntimeException e){android.util.Log.w("PulseStack","Brightness unavailable",e);}
   scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(false);list=Prefs.vertical(this);scroll.addView(list);v.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
   TextView footer=action("⌃   Close shade",()->close(true));footer.setContentDescription("Close shade");footer.setTextSize(16);footer.setOnTouchListener(new View.OnTouchListener(){float sy;public boolean onTouch(View w,MotionEvent e){if(e.getActionMasked()==MotionEvent.ACTION_DOWN){sy=e.getRawY();return true;}if(e.getActionMasked()==MotionEvent.ACTION_UP){if(Math.abs(sy-e.getRawY())<dp(15)||sy-e.getRawY()>dp(25))close(true);return true;}return true;}});v.addView(footer,new LinearLayout.LayoutParams(-1,dp(54)));
   panel=v;setContentView(v);
   v.setOnApplyWindowInsetsListener((w,ins)->{android.graphics.Insets a=ins.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());w.setPadding(dp(14)+a.left,dp(10)+a.top,dp(14)+a.right,dp(8)+a.bottom);return ins;});v.requestApplyInsets();
-  render();v.setTranslationY(-dp(110));v.setAlpha(.65f);v.animate().translationY(0).alpha(1).setDuration(Prefs.duration(this)).setInterpolator(new DecelerateInterpolator(2f)).start();
+  v.setAlpha(1);v.setTranslationY(0);summary.setText("Loading notifications…");
  }
  void addBrightness(LinearLayout v){
   SeekBar b=new SeekBar(this);b.setMax(245);int value=Settings.System.getInt(getContentResolver(),Settings.System.SCREEN_BRIGHTNESS,100);b.setProgress(Math.max(0,value-10));b.setContentDescription("Brightness");b.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar s,int n,boolean user){if(user&&!locked())try{Settings.System.putInt(getContentResolver(),Settings.System.SCREEN_BRIGHTNESS_MODE,Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);Settings.System.putInt(getContentResolver(),Settings.System.SCREEN_BRIGHTNESS,n+10);}catch(Exception ignored){}}public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}});v.addView(b);
@@ -73,7 +77,7 @@ public class OpenShade extends Activity {
  String age(long time){long m=Math.max(0,(System.currentTimeMillis()-time)/60000);return m<1?"now":m<60?m+"m":m<1440?(m/60)+"h":(m/1440)+"d";}
  TextView bold(String s,int size){TextView t=Prefs.text(this,s,size,Prefs.fg(this));t.setTypeface(null,Typeface.BOLD);return t;}
  void render(){
-  if(panel==null||list==null||closing)return;
+  if(panel==null||list==null||closing||!foreground)return;
   int y=scroll.getScrollY();list.removeAllViews();if(locked()){summary.setText("Locked · notifications are private");TextView lockedText=Prefs.text(this,"Unlock your phone normally to view notifications.",17,Prefs.secondary(this));lockedText.setGravity(Gravity.CENTER);lockedText.setPadding(dp(12),dp(35),dp(12),dp(18));list.addView(lockedText);list.addView(action("Return to lock screen",()->close(false)),margin());return;}StackListener l=StackListener.live;ArrayList<StatusBarNotification> data=l==null?new ArrayList<>():l.snapshot();
   summary.setText(l==null?"Notification access not connected":data.size()+" notifications");
   if(data.isEmpty()){TextView empty=Prefs.text(this,l==null?"Grant notification access in PulseStack settings.":"All caught up",17,Prefs.secondary(this));empty.setGravity(Gravity.CENTER);empty.setPadding(dp(16),dp(64),dp(16),dp(16));list.addView(empty);if(l==null)list.addView(action("Notification access setup",()->launch(new Intent(this,MainActivity.class))),margin());return;}
