@@ -15,7 +15,7 @@ public class ShadeService extends Service {
  int dp(float n){return Prefs.dp(this,n);}
  android.content.SharedPreferences p(){return Prefs.p(this);}
  boolean locked(){return !getSystemService(PowerManager.class).isInteractive()||getSystemService(KeyguardManager.class).isKeyguardLocked();}
- final Runnable tick=new Runnable(){public void run(){if(!Settings.canDrawOverlays(ShadeService.this)){stopSelf();return;}if(locked()||OpenShade.live!=null)removeHandle();else ensureHandle();h.postDelayed(this,450);}};
+ final Runnable tick=new Runnable(){public void run(){if(!Settings.canDrawOverlays(ShadeService.this)){stopSelf();return;}if(locked()||(OpenShade.live!=null&&OpenShade.live.foreground))removeHandle();else ensureHandle();h.postDelayed(this,450);}};
  final BroadcastReceiver screen=new BroadcastReceiver(){public void onReceive(Context c,Intent i){if(Intent.ACTION_SCREEN_OFF.equals(i.getAction()))removeHandle();else if(!locked())ensureHandle();}};
  @Override public void onCreate(){super.onCreate();live=this;wm=getSystemService(WindowManager.class);
   NotificationManager nm=getSystemService(NotificationManager.class);NotificationChannel ch=new NotificationChannel("engine","PulseStack engine",NotificationManager.IMPORTANCE_LOW);ch.setSound(null,null);ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);nm.createNotificationChannel(ch);
@@ -28,6 +28,7 @@ public class ShadeService extends Service {
   PendingIntent open=PendingIntent.getActivity(this,1,new Intent(this,OpenShade.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
   PendingIntent stop=PendingIntent.getService(this,2,new Intent(this,ShadeService.class).setAction("STOP"),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
   Notification.Builder b=new Notification.Builder(this,"engine").setSmallIcon(R.drawable.ic_stack).setContentTitle("PulseStack").setContentText(lock?"Tap to open shade · private notifications stay locked":"Tap or drag the handle to open your shade").setContentIntent(open).setVisibility(lock?Notification.VISIBILITY_PUBLIC:Notification.VISIBILITY_SECRET).setOngoing(true).setOnlyAlertOnce(true);
+  if(lock)b.addAction(new Notification.Action.Builder(null,"Open shade",open).build());
   if(!lock)b.addAction(new Notification.Action.Builder(null,"Stop",stop).build());
   return b.build();
  }
@@ -47,7 +48,7 @@ public class ShadeService extends Service {
   try{startActivity(new Intent(this,OpenShade.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP));}catch(Exception e){Prefs.toast(this,"Tap the PulseStack notification or launcher icon");}
  }
  void ensureHandle(){
-  if(handle!=null||OpenShade.live!=null||locked()||!Settings.canDrawOverlays(this)||!p().getBoolean("handle",true))return;
+  if(handle!=null||(OpenShade.live!=null&&OpenShade.live.foreground)||locked()||!Settings.canDrawOverlays(this)||!p().getBoolean("handle",true))return;
   TextView v=Prefs.text(this,"⌄",21,Prefs.accent(this));v.setGravity(Gravity.CENTER);v.setBackground(Prefs.rounded(0xe62b3445,dp(16)));v.setContentDescription("PulseStack: tap or pull down");
   WindowManager.LayoutParams lp=new WindowManager.LayoutParams(dp(p().getInt("handle_w",42)),dp(40),WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,PixelFormat.TRANSLUCENT);
   lp.gravity=Gravity.TOP|(p().getBoolean("left",false)?Gravity.LEFT:Gravity.RIGHT);lp.x=dp(6);lp.y=dp(p().getInt("offset",8));

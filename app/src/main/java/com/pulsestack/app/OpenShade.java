@@ -15,7 +15,7 @@ import java.util.*;
 public class OpenShade extends Activity {
  static volatile OpenShade live;
  final Handler h=new Handler(Looper.getMainLooper());
- LinearLayout panel,list; ScrollView scroll; TextView clock,date,summary; MediaPanel media;
+ LinearLayout panel,list; ScrollView scroll; TextView clock,date,summary; MediaPanel media; ControlPanel quick; boolean openingDestination; int launchToken;
  final Set<String> expanded=new HashSet<>();
  boolean closing=false,wasLocked=false,receiverRegistered=false,foreground=false,startupFailed=false;
  String confirmGroup="";long confirmUntil=0;
@@ -23,14 +23,14 @@ public class OpenShade extends Activity {
  android.content.SharedPreferences p(){return Prefs.p(this);}
  boolean locked(){KeyguardManager k=getSystemService(KeyguardManager.class);return k==null||k.isDeviceLocked()||k.isKeyguardLocked();}
  final Runnable refresh=()->safeRender();
- final Runnable tick=new Runnable(){public void run(){if(!foreground||closing||isFinishing())return;try{boolean k=locked();if(k!=wasLocked){wasLocked=k;expanded.clear();confirmGroup="";safeRender();}updateClock();if(media!=null)media.update(k);}catch(RuntimeException e){android.util.Log.e("PulseStack","Live update failed",e);}h.postDelayed(this,700);}};
+ final Runnable tick=new Runnable(){public void run(){if(!foreground||closing||isFinishing())return;try{boolean k=locked();if(k!=wasLocked){wasLocked=k;expanded.clear();confirmGroup="";safeRender();}updateClock();if(media!=null)media.update(k);if(quick!=null)quick.update(k);}catch(RuntimeException e){android.util.Log.e("PulseStack","Live update failed",e);}h.postDelayed(this,700);}};
  final BroadcastReceiver screen=new BroadcastReceiver(){public void onReceive(Context c,Intent i){if(Intent.ACTION_SCREEN_OFF.equals(i.getAction())){if(!getSystemService(PowerManager.class).isInteractive())redact();}else if(Intent.ACTION_USER_PRESENT.equals(i.getAction())&&foreground){wasLocked=locked();safeRender();if(media!=null)media.update(wasLocked);}}};
  @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
  live=this;try{setShowWhenLocked(p().getBoolean("lock_entry",false));wasLocked=locked();show();}catch(RuntimeException e){startupFallback(e);}
  try{IntentFilter f=new IntentFilter(Intent.ACTION_SCREEN_OFF);f.addAction(Intent.ACTION_USER_PRESENT);if(Build.VERSION.SDK_INT>=33)registerReceiver(screen,f,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(screen,f);receiverRegistered=true;}catch(RuntimeException e){android.util.Log.w("PulseStack","Screen receiver unavailable",e);}
  }
  @Override protected void onResume(){super.onResume();foreground=true;if(closing||isFinishing())return;wasLocked=locked();safeRender();h.removeCallbacks(tick);h.post(tick);}
- @Override protected void onPause(){foreground=false;h.removeCallbacks(tick);redact();super.onPause();}
+ @Override protected void onPause(){foreground=false;h.removeCallbacks(tick);redact();if(quick!=null)quick.update(true);super.onPause();if(openingDestination){openingDestination=false;finish();}}
  void redact(){if(list!=null)list.removeAllViews();if(summary!=null)summary.setText("Notifications hidden");if(media!=null)media.reset();expanded.clear();confirmGroup="";}
  void safeRender(){if(startupFailed||!foreground||closing||isFinishing())return;try{render();}catch(RuntimeException e){android.util.Log.e("PulseStack","Notification render failed",e);redact();if(list!=null)list.addView(Prefs.text(this,"Unable to load notifications. Reopen shade or check access.",15,Prefs.secondary(this)),margin());}}
  void startupFallback(RuntimeException e){startupFailed=true;android.util.Log.e("PulseStack","Shade startup failed",e);redact();panel=null;list=null;scroll=null;media=null;clock=null;date=null;summary=null;LinearLayout fallback=new LinearLayout(this);fallback.setOrientation(1);fallback.setPadding(dp(24),dp(60),dp(24),dp(24));fallback.setBackgroundColor(0xff151e2e);TextView title=new TextView(this);title.setText("PulseStack");title.setTextSize(30);title.setTextColor(0xfff1f4fa);fallback.addView(title);TextView info=new TextView(this);info.setText("The shade could not start. Open settings or close this screen.");info.setTextColor(0xffb2bfd3);fallback.addView(info);Button setup=new Button(this);setup.setText("Open settings");setup.setOnClickListener(v->{if(!locked())launch(new Intent(this,MainActivity.class));});fallback.addView(setup);Button close=new Button(this);close.setText("Close");close.setOnClickListener(v->finish());fallback.addView(close);setContentView(fallback);}
@@ -45,7 +45,22 @@ public class OpenShade extends Activity {
  }
  void updateClock(){if(clock!=null)clock.setText(new SimpleDateFormat("HH:mm",Locale.getDefault()).format(new Date()));if(date!=null)date.setText(new SimpleDateFormat("EEEE, MMMM d",Locale.getDefault()).format(new Date()));}
  TextView action(String text,Runnable r){TextView v=Prefs.text(this,text,13,Prefs.fg(this));v.setGravity(Gravity.CENTER);v.setPadding(dp(12),dp(8),dp(12),dp(8));v.setBackground(Prefs.rounded(Prefs.card(this),dp(14)));v.setOnClickListener(w->r.run());return v;}
- void launch(Intent i){if(locked())return;try{startActivity(i);finish();}catch(Exception e){Prefs.toast(this,"Unable to open app");}}
+ void launch(Intent i){if(locked()||!foreground)return;try{openingDestination=true;startActivity(i);checkLaunch(++launchToken,null);}catch(Exception e){openingDestination=false;Prefs.toast(this,"Unable to open app");}}
+ void checkLaunch(int token,String pkg){h.postDelayed(()->{if(token!=launchToken||!foreground||!openingDestination||isFinishing()||locked())return;openingDestination=false;if(pkg!=null)offerFallback(pkg);else Prefs.toast(this,"Android did not open the destination.");},1700);}
+ void offerFallback(String pkg){if(!foreground||locked()||isFinishing())return;Intent intent=getPackageManager().getLaunchIntentForPackage(pkg);if(intent==null){Prefs.toast(this,"Open this notification in the original Android shade");return;}
+  new AlertDialog.Builder(this).setTitle("Open "+name(pkg)+"?").setMessage("The original notification destination could not be opened. You can open the app itself instead.").setNegativeButton("Cancel",null).setPositiveButton("Open app",(d,w)->launch(intent)).show();
+ }
+ void openNotification(StatusBarNotification n){if(locked()||!foreground||openingDestination||closing)return;
+  PendingIntent pi=n.getNotification().contentIntent;String pkg=n.getPackageName();
+  if(pi==null){Intent i=getPackageManager().getLaunchIntentForPackage(pkg);if(i!=null)launch(i);else Prefs.toast(this,"Open this notification in Android's original shade");return;}
+  try{
+   ActivityOptions options=ActivityOptions.makeBasic();
+   if(Build.VERSION.SDK_INT>=34){int mode=ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED;if(Build.VERSION.SDK_INT>=36)try{mode=ActivityOptions.class.getField("MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE").getInt(null);}catch(ReflectiveOperationException ignored){}options.setPendingIntentBackgroundActivityStartMode(mode);}
+   openingDestination=true;int token=++launchToken;
+   pi.send(this,0,null,null,null,null,options.toBundle());
+   checkLaunch(token,pkg);
+  }catch(Exception e){openingDestination=false;android.util.Log.w("PulseStack","Notification destination unavailable",e);offerFallback(pkg);}
+ }
  void show(){
   if(panel!=null)return;
   closing=false;confirmGroup="";expanded.clear();
@@ -61,6 +76,7 @@ public class OpenShade extends Activity {
   summary=Prefs.text(this,"",12,Prefs.secondary(this));header.addView(summary);
   View.OnTouchListener up=new View.OnTouchListener(){float sy;public boolean onTouch(View w,MotionEvent e){if(e.getActionMasked()==MotionEvent.ACTION_DOWN){sy=e.getRawY();return true;}if(e.getActionMasked()==MotionEvent.ACTION_UP){if(sy-e.getRawY()>dp(35))close(true);return true;}return true;}};
   header.setOnTouchListener(up);grip.setOnTouchListener(up);clock.setOnTouchListener(up);date.setOnTouchListener(up);heading.setOnTouchListener(up);
+  try{quick=new ControlPanel(this);v.addView(quick,new LinearLayout.LayoutParams(-1,-2));quick.update(locked());}catch(RuntimeException e){quick=null;android.util.Log.w("PulseStack","Controls unavailable",e);}
   try{media=new MediaPanel(this);v.addView(media,new LinearLayout.LayoutParams(-1,-2));}catch(RuntimeException e){media=null;android.util.Log.w("PulseStack","Media panel unavailable",e);}try{if(p().getBoolean("brightness",true)&&Settings.System.canWrite(this))addBrightness(v);}catch(RuntimeException e){android.util.Log.w("PulseStack","Brightness unavailable",e);}
   scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(false);list=Prefs.vertical(this);scroll.addView(list);v.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
   TextView footer=action("⌃   Close shade",()->close(true));footer.setContentDescription("Close shade");footer.setTextSize(16);footer.setOnTouchListener(new View.OnTouchListener(){float sy;public boolean onTouch(View w,MotionEvent e){if(e.getActionMasked()==MotionEvent.ACTION_DOWN){sy=e.getRawY();return true;}if(e.getActionMasked()==MotionEvent.ACTION_UP){if(Math.abs(sy-e.getRawY())<dp(15)||sy-e.getRawY()>dp(25))close(true);return true;}return true;}});v.addView(footer,new LinearLayout.LayoutParams(-1,dp(54)));
@@ -78,7 +94,7 @@ public class OpenShade extends Activity {
  TextView bold(String s,int size){TextView t=Prefs.text(this,s,size,Prefs.fg(this));t.setTypeface(null,Typeface.BOLD);return t;}
  void render(){
   if(panel==null||list==null||closing||!foreground)return;
-  int y=scroll.getScrollY();list.removeAllViews();if(locked()){summary.setText("Locked · notifications are private");TextView lockedText=Prefs.text(this,"Unlock your phone normally to view notifications.",17,Prefs.secondary(this));lockedText.setGravity(Gravity.CENTER);lockedText.setPadding(dp(12),dp(35),dp(12),dp(18));list.addView(lockedText);list.addView(action("Return to lock screen",()->close(false)),margin());return;}StackListener l=StackListener.live;ArrayList<StatusBarNotification> data=l==null?new ArrayList<>():l.snapshot();
+  int y=scroll.getScrollY();list.removeAllViews();if(locked()){if(quick!=null)quick.update(true);summary.setText("Locked · notifications are private");TextView lockedText=Prefs.text(this,"Unlock your phone normally to view notifications.",17,Prefs.secondary(this));lockedText.setGravity(Gravity.CENTER);lockedText.setPadding(dp(12),dp(35),dp(12),dp(18));list.addView(lockedText);list.addView(action("Unlock with Android",()->{try{getSystemService(KeyguardManager.class).requestDismissKeyguard(this,new KeyguardManager.KeyguardDismissCallback(){@Override public void onDismissSucceeded(){safeRender();}});}catch(Exception e){Prefs.toast(this,"Unlock normally on your lock screen");}}),margin());list.addView(action("Return to lock screen",()->close(false)),margin());return;}StackListener l=StackListener.live;ArrayList<StatusBarNotification> data=l==null?new ArrayList<>():l.snapshot();
   summary.setText(l==null?"Notification access not connected":data.size()+" notifications");
   if(data.isEmpty()){TextView empty=Prefs.text(this,l==null?"Grant notification access in PulseStack settings.":"All caught up",17,Prefs.secondary(this));empty.setGravity(Gravity.CENTER);empty.setPadding(dp(16),dp(64),dp(16),dp(16));list.addView(empty);if(l==null)list.addView(action("Notification access setup",()->launch(new Intent(this,MainActivity.class))),margin());return;}
   LinkedHashMap<String,ArrayList<StatusBarNotification>> groups=new LinkedHashMap<>();
@@ -108,9 +124,9 @@ public class OpenShade extends Activity {
   ImageView im=new ImageView(this);im.setImageDrawable(icon(n.getPackageName()));top.addView(im,new LinearLayout.LayoutParams(dp(27),dp(27)));
   TextView app=bold(name(n.getPackageName()),14);app.setPadding(dp(7),0,dp(4),0);app.setSingleLine(true);app.setEllipsize(android.text.TextUtils.TruncateAt.END);top.addView(app,new LinearLayout.LayoutParams(0,-2,1));top.addView(Prefs.text(this,age(n.getPostTime()),12,Prefs.secondary(this)));
   Notification no=n.getNotification();String title="New notification",body="Tap to open original app";
-  if(p().getBoolean("previews",false)&&no.extras!=null){CharSequence t=no.extras.getCharSequence(Notification.EXTRA_TITLE),b=no.extras.getCharSequence(Notification.EXTRA_BIG_TEXT);if(b==null)b=no.extras.getCharSequence(Notification.EXTRA_TEXT);if(t!=null&&!t.toString().trim().isEmpty())title=limit(t.toString(),140);if(b!=null&&!b.toString().trim().isEmpty())body=limit(b.toString(),500);}
+  if(p().getBoolean("previews",true)&&no.extras!=null){CharSequence t=no.extras.getCharSequence(Notification.EXTRA_TITLE),b=no.extras.getCharSequence(Notification.EXTRA_BIG_TEXT);if(b==null)b=no.extras.getCharSequence(Notification.EXTRA_TEXT);if(t!=null&&!t.toString().trim().isEmpty())title=limit(t.toString(),140);if(b!=null&&!b.toString().trim().isEmpty())body=limit(b.toString(),500);}
   TextView headline=bold(title,15);headline.setMaxLines(2);headline.setPadding(0,dp(6),0,dp(2));v.addView(headline);TextView msg=Prefs.text(this,body,14,Prefs.secondary(this));msg.setMaxLines(5);msg.setEllipsize(android.text.TextUtils.TruncateAt.END);v.addView(msg);
-  v.setOnClickListener(w->{if(locked())return;try{if(no.contentIntent!=null){no.contentIntent.send();close(false);}else{Intent open=getPackageManager().getLaunchIntentForPackage(n.getPackageName());if(open!=null)launch(open);else Prefs.toast(this,"Open this notification in Android's original shade");}}catch(Exception e){Prefs.toast(this,"Open original notification shade to view");}});
+  v.setOnClickListener(w->openNotification(n));
   v.setOnTouchListener(new View.OnTouchListener(){float x,y;boolean swiping=false;
    public boolean onTouch(View w,MotionEvent e){float dx=e.getRawX()-x,dy=e.getRawY()-y;switch(e.getActionMasked()){
     case MotionEvent.ACTION_DOWN:x=e.getRawX();y=e.getRawY();swiping=false;return true;
