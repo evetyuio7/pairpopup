@@ -1,0 +1,13 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+ <uses-permission android:name="android.permission.INTERNET"/>
+ <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+ <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+ <uses-permission android:name="android.permission.VIBRATE"/>
+ <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
+ <application android:label="Milo Call" android:icon="@drawable/ic_milo" android:theme="@style/AppTheme" android:allowBackup="false" android:usesCleartextTraffic="false">
+  <activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
+  <activity android:name=".CallActivity" android:exported="false" android:excludeFromRecents="true" android:showWhenLocked="true" android:launchMode="singleTop"/>
+  <activity android:name=".ReminderActivity" android:exported="false"/>
+  <receiver android:name=".ReminderAction" android:exported="false"/>
+ </application>
+</manifest>
