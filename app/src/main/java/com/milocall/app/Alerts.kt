@@ -64,7 +64,7 @@ object Alerts {
     }
     fun postSilent(c:Context,r:Reminder){
         silentChannel(c);if(!allowed(c))return
-        val n=Notification.Builder(c,SILENT).setSmallIcon(R.drawable.ic_milo).setContentTitle(if(r.state=="missed")"Missed Milo reminder" else "Milo reminder")
+        val n=androidx.core.app.NotificationCompat.Builder(c,SILENT).setSmallIcon(R.drawable.ic_milo).setContentTitle(if(r.state=="missed")"Missed Milo reminder" else "Milo reminder")
             .setContentText(r.title).setContentIntent(activity(c,r,"read")).setSilent(true).setAutoCancel(true).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PRIVATE).setCategory(Notification.CATEGORY_REMINDER).build()
         manager(c).notify(notificationId(r.id),n)
     }
