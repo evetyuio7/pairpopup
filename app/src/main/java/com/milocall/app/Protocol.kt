@@ -104,7 +104,7 @@ class MiloListener:NotificationListenerService(){
         // Only inspect the selected source. Prefer expanded text; do not scan conversation history.
         try{
             val e=n.extras
-            val latest=Notification.MessagingStyle.extractMessagingStyleFromNotification(n)?.messages?.lastOrNull()?.text
+            val latest=androidx.core.app.NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)?.messages?.lastOrNull()?.text
             val options=listOf(latest,e.getCharSequence(Notification.EXTRA_BIG_TEXT),e.getCharSequence(Notification.EXTRA_TEXT),e.getCharSequence(Notification.EXTRA_TITLE))
             val part=options.asSequence().filterNotNull().mapNotNull{Marker.parse(it.toString())}.firstOrNull()?:return
             Protocol.accept(this,pkg,sbn.key,sbn.postTime,part)
