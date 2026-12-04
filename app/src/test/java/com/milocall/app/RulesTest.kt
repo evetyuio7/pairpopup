@@ -8,6 +8,12 @@ class RulesTest{
    assertEquals(Marker.Part(false,"Reminder text"),Marker.parse("[[MILO_CONTENT_V1]]\nReminder text"))
    assertNull(Marker.parse("Normal reply [[MILO_CALL_V1]]"))
    assertNull(Marker.parse("[[MILO_CALL_V2]]"))
+   assertEquals(Marker.Part(true,""),Marker.parse("[[MILOCALLV1]]"))
+   assertEquals(Marker.Part(false,"Test"),Marker.parse("[[MILOCONTENTV1]] Test"))
+   assertEquals(Marker.Part(true,"","Test — reminder"),Marker.parse("[[MILOCALLV1]] [[MILOCONTENTV1]] Test — reminder"))
+   assertEquals(Marker.Part(true,"","Test"),Marker.parse("[[MILO_CALL_V1]]\n[[MILOCONTENTV1]] Test"))
+   assertEquals(Marker.Part(true,""),Marker.parse("[[MILOCALLV1]] [[MILOCONTENTV1]]"))
+   assertNull(Marker.parse("Normal text [[MILOCALLV1]]"))
  }
  @Test fun quietHours(){
    fun quiet(s:String)=Rules.quiet(LocalDateTime.parse(s).atZone(ZoneId.of("Asia/Tokyo")).toInstant())

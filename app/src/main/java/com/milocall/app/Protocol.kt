@@ -12,13 +12,24 @@ import java.util.concurrent.TimeUnit
 object Marker {
     const val CALL="[[MILO_CALL_V1]]"
     const val CONTENT="[[MILO_CONTENT_V1]]"
-    data class Part(val isCall:Boolean,val text:String)
+    const val CALL_PLAIN="[[MILOCALLV1]]"
+    const val CONTENT_PLAIN="[[MILOCONTENTV1]]"
+    data class Part(val isCall:Boolean,val text:String,val combinedContent:String?=null)
     fun parse(s:String):Part? {
         val v=s.trimStart()
-        for((marker,call) in listOf(CALL to true,CONTENT to false)){
-            if(v.startsWith(marker))return Part(call,v.removePrefix(marker).trim())
+        val call=listOf(CALL,CALL_PLAIN).firstOrNull{v.startsWith(it)}
+        if(call!=null){
+            val rest=v.removePrefix(call).trim()
+            // A merged preview must contain the content marker immediately after the call marker.
+            val content=listOf(CONTENT,CONTENT_PLAIN).firstOrNull{rest.startsWith(it)}
+            if(content!=null){
+                val body=rest.removePrefix(content).trim()
+                return if(body.isBlank())Part(true,"") else Part(true,"",body)
+            }
+            return Part(true,rest)
         }
-        return null
+        val content=listOf(CONTENT,CONTENT_PLAIN).firstOrNull{v.startsWith(it)}?:return null
+        return Part(false,v.removePrefix(content).trim())
     }
 }
 object Protocol {
@@ -48,18 +59,33 @@ object Protocol {
         if(posted<now-120000L||posted>now+10000L)return
         expire(c)
         val p=p(c)
-        val fingerprint=digest(source+"\u0000"+key+"\u0000"+part.isCall+"\u0000"+part.text)
+        val fingerprint=digest(source+"\u0000"+key+"\u0000"+part.isCall+"\u0000"+part.text+"\u0000"+part.combinedContent.orEmpty())
         val seen=p.getLong("seen_"+fingerprint,0)
         if(seen>now-DEDUP)return
-        val exact=digest(source+"\u0000"+key+"\u0000"+posted+"\u0000"+part.isCall+"\u0000"+part.text)
+        val exact=digest(source+"\u0000"+key+"\u0000"+posted+"\u0000"+part.isCall+"\u0000"+part.text+"\u0000"+part.combinedContent.orEmpty())
         val db=Db.get(c)
         // Persist exact event IDs separately; only markers from the selected app reach this point.
         if(db.seen("protocol-events",exact))return
         db.insert("protocol-events",exact,"","",posted,"suppressed",0)
         val edit=p.edit().putLong("seen_"+fingerprint,now)
-        for((k,v) in p.all)if(k.startsWith("seen_")&&v is Long&&v<now-DEDUP)edit.remove(k)
+        for((k,v) in p.all)if((k.startsWith("seen_")||k.startsWith("done_"))&&v is Long&&v<now-DEDUP)edit.remove(k)
         edit.apply()
         if(Config.silenced(c)||Config.wasSilenced(c,posted)){clear(c);Config.status(c,"Trigger ignored · silenced today");return}
+        val merged=part.combinedContent
+        if(merged!=null){
+            val body=merged.take(16000)
+            val completed=digest(source+"\u0000"+key+"\u0000"+body)
+            if(p.getLong("done_"+completed,0)>now-DEDUP)return
+            val hasPending=pending(c)&&p.getString("source","")==source&&posted>=p.getLong("received",0)
+            val id=if(hasPending)p.getString("id",null)?:"pair-"+exact else "pair-"+exact
+            val received=if(hasPending)p.getLong("received",posted) else posted
+            val title=(if(hasPending)p.getString("title","").orEmpty() else "").ifBlank{body.lineSequence().firstOrNull().orEmpty().take(100).ifBlank{"Milo reminder"}}
+            if(hasPending)clear(c)
+            p.edit().putLong("done_"+completed,now).apply()
+            Alerts.deliver(c,Config.account(c),id,title,body,received)
+            Config.status(c,"Combined reminder received")
+            return
+        }
         if(part.isCall){
             if(pending(c)){Config.status(c,"Already waiting for reminder content");return}
             val expiry=now+WINDOW
@@ -76,6 +102,7 @@ object Protocol {
             val body=part.text.take(16000)
             val title=p.getString("title","").orEmpty().ifBlank{body.lineSequence().firstOrNull().orEmpty().take(100).ifBlank{"Milo reminder"}}
             clear(c)
+            p.edit().putLong("done_"+digest(source+"\u0000"+key+"\u0000"+body),now).apply()
             Alerts.deliver(c,Config.account(c),id,title,body,received)
             Config.status(c,"Reminder received")
         }
@@ -106,7 +133,8 @@ class MiloListener:NotificationListenerService(){
             val e=n.extras
             val latest=androidx.core.app.NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)?.messages?.lastOrNull()?.text
             val options=listOf(latest,e.getCharSequence(Notification.EXTRA_BIG_TEXT),e.getCharSequence(Notification.EXTRA_TEXT),e.getCharSequence(Notification.EXTRA_TITLE))
-            val part=options.asSequence().filterNotNull().mapNotNull{Marker.parse(it.toString())}.firstOrNull()?:return
+            val parts=options.asSequence().filterNotNull().mapNotNull{Marker.parse(it.toString())}.toList()
+            val part=parts.firstOrNull{it.combinedContent!=null}?:parts.firstOrNull()?:return
             Protocol.accept(this,pkg,sbn.key,sbn.postTime,part)
         }catch(_:RuntimeException){Config.status(this,"Could not process source notification")}
     }

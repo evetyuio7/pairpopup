@@ -37,7 +37,7 @@ class MainActivity:Activity(){
         UI.button(root,"Cancel silence early"){Config.unsilence(this);update()}
         UI.button(root,"Cancel pending reminder"){Protocol.clear(this);Config.status(this,"Pending reminder cleared");update()}
         UI.section(root,"TWO-MESSAGE PROTOCOL")
-        UI.note(root,"1. "+Marker.CALL+"\n2. "+Marker.CONTENT+" followed by reminder text, within 60 seconds. Markers must start the notification text. Only the selected source app is inspected.")
+        UI.note(root,"1. "+Marker.CALL+"\n2. "+Marker.CONTENT+" followed by reminder text, within 60 seconds. Also accepts [[MILOCALLV1]] and [[MILOCONTENTV1]] without underscores, including both markers in one notification. Markers must start the notification text. Only the selected source app is inspected.")
         UI.button(root,"Preview call screen (no ring)"){startActivity(Intent(this,CallActivity::class.java).putExtra("preview",true))}
         UI.button(root,"Send local test reminder"){if(!Alerts.allowed(this)){UI.toast(this,"Enable notifications first");return@button};val id=Alerts.deliver(this,"local-test",UUID.randomUUID().toString(),"Test reminder","This is a local test. No account connection is required.",System.currentTimeMillis());UI.toast(this,if(id>0)"Test processed using current quiet-hours rules" else "Test unavailable");update()}
         UI.section(root,"SETTINGS")
