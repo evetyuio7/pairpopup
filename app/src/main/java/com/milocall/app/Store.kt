@@ -18,7 +18,8 @@ object Rules {
 }
 object Config {
     fun p(c: Context)=c.getSharedPreferences("milo",Context.MODE_PRIVATE)
-    fun account(c: Context)=p(c).getString("account","").orEmpty()
+    fun account(c: Context)="notification-v2"
+    fun source(c:Context)=p(c).getString("source_package","").orEmpty()
     fun silenced(c: Context)=p(c).getLong("silence_until",0)>System.currentTimeMillis()
     fun silence(c: Context){
         val now=System.currentTimeMillis()

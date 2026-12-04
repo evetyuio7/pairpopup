@@ -11,7 +11,7 @@ adb shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActi
 adb shell uiautomator dump /sdcard/milo.xml
 adb pull /sdcard/milo.xml /tmp/milo.xml
 grep -F 'Milo Call' /tmp/milo.xml
-grep -F 'Connect / reconnect Gmail' /tmp/milo.xml
+grep -F 'Grant notification access' /tmp/milo.xml
 adb logcat -d -b crash | tee /tmp/milo-crash.txt
 if grep -F 'com.milocall.app' /tmp/milo-crash.txt; then exit 1; fi
-echo 'PASS: dashboard starts without Gmail or special permissions.'
+echo 'PASS: dashboard starts without an account or special permissions.'

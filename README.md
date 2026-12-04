@@ -1,17 +1,12 @@
-# Milo Call 1.0
-Single-module Kotlin Android app, minSdk 26, targetSdk 35. Package com.milocall.app. Independent branch; no changes to PulseOS or PulseStack.
-## First-time setup
-1. Download the APK artifact, install, open Milo Call. The preview works without Gmail or notifications.
-2. In Google Cloud Console create or select a project, enable Gmail API, configure the OAuth consent screen and test user access if applicable. Create an Android OAuth client with package com.milocall.app and the SHA-1 shown inside the app (also in CI artifact). The app uses Google Identity AuthorizationClient and gmail.readonly; no client secret or API key in APK. Gmail read-only is a restricted scope; Google may restrict or require verification. Use only an account you are authorized to access; no circumventing account restrictions.
-3. Connect Gmail, grant notification permission, and use Check now. Email yourself subject [[MILO_CALL_V1]] Test reminder, plain text body. Gmail searches unread mail and rechecks the literal marker locally. Messages remain unread; local DB IDs prevent repeated delivery. Optional sender filter can narrow the trigger.
-4. Optional full-screen reminder switch and Android special access. This is a reminder, not a real phone call or alarm clock; Android can decline full-screen entry. Ordinary notification with Answer/Decline remains available. No telecom APIs, no lock-screen authentication bypass. Private content visible after unlocking. System DND/channel settings apply.
-5. Optional battery settings for reliable WorkManager scheduling. No exact-alarm permission needed.
-## Behavior
-- Periodic WorkManager 15 min, subject to OS scheduling; manual check.
-- Tokyo quiet hours: weekdays 08:00–16:00, 18:00–19:30, Friday 17:00–18:00. Assumption: overnight 22:00–07:00 silent every day.
-- Decline suppresses newly received triggers until device-local midnight; cancel early available. Silenced messages are recorded as handled without saving body. Existing notifications remain.
-- At most one ringing alert at a time; additional simultaneous reminders are silent. Notification sound/vibration governed by channel and device settings. Insistent notification has a 30-second system timeout; missed notification restored by delayed WorkManager or live app timer, which can run later than 30 seconds under OS restrictions.
-- Answer stops alert, displays title and plain-text body. Configurable HTTPS chat URL. No voice conversation. Local test and non-ringing preview.
-- No backend, analytics, or email sending. Local private SQLite history and preferences; Android backup disabled. Google manages access tokens; disconnect stops polling locally (revoke access from Google account separately).
-## Build
-CI uses JDK 17, SDK 35, Gradle 8.9, generates standard wrapper and runs ./gradlew assembleDebug. Source archive contains wrapper. Debug signing certificate changes if CI runner uses a new key; the signing fingerprint must match Google Cloud OAuth client, and an update may need uninstall/reinstall if signatures differ. For future releases use your own persistent signing key, never commit private keys.
+# Milo Call 2.0
+Independent Kotlin Android app. No Gmail, OAuth, account or server. No INTERNET permission. Install APK, open Milo Call, grant Android notification access, select Muse (or the actual app posting Milo replies), enable notifications. Android may require confirmation of restricted settings on sideloaded apps; follow the system permission flow. If permission cannot be granted, the app cannot monitor notifications.
+## Protocol
+Milo sends two separate notifications in order:
+1. [[MILO_CALL_V1]] (optional short title after marker)
+2. [[MILO_CONTENT_V1]] followed by reminder text within 60 seconds.
+Markers must begin a notification's title or main/expanded text (leading whitespace allowed). Only the explicitly selected package is inspected. Group summaries and secret notifications ignored. One pending pair at a time; duplicate notification callbacks suppressed, exact event identifiers hashed and persisted. A missing content notification produces a generic reminder after 60 seconds, subject to Android scheduling. Content may be truncated by the source. No old notification replay. Notifications posted by other apps and ordinary replies are ignored. No notification cancellation or modification.
+## Quiet hours
+Asia/Tokyo weekdays 08:00–16:00, 18:00–19:30, Friday 17:00–18:00, every day 22:00–07:00. Both trigger and delivery times must allow ringing, including a 30-second margin before quiet hours. Decline silences until device-local midnight; cancel early in dashboard. Existing Android Do Not Disturb and channel settings respected. No full-screen activity in quiet hours. Source app's own notifications remain controlled by its settings.
+## Setup
+Grant notification access and choose source. Enable posting notifications. Optional full-screen reminders only when Android permits, otherwise normal high-priority notification. Authentication is required for private reminder content. Local test and non-ringing preview included.
+V1 Gmail polling removed; old work canceled on first dashboard opening. No old Gmail account is used. Existing local data remains in private database. Debug signing may differ between builds; back up any needed information manually before uninstall/reinstall if Android refuses upgrade. Build uses Java 17 and Gradle 8.9; CI generates wrapper, runs unit tests and emulator startup smoke test.

@@ -36,15 +36,14 @@ object Alerts {
     }
     @Synchronized fun deliver(c:Context,account:String,msg:String,title:String,body:String,received:Long):Long{
         reconcile(c)
-        if(!allowed(c))return -1
         val db=Db.get(c)
         val suppressed=Config.silenced(c)||Config.wasSilenced(c,received)
-        val quiet=Rules.quiet()||db.active()!=null
-        val state=if(suppressed)"suppressed" else if(quiet)"silent" else "ringing"
+        val quiet=Rules.quiet()||Rules.quiet(java.time.Instant.ofEpochMilli(received))||Rules.quiet(java.time.Instant.now().plusSeconds(30))||db.active()!=null
+        val state=if(suppressed)"suppressed" else if(quiet||!allowed(c))"silent" else "ringing"
         val id=db.insert(account,msg,title,if(suppressed)"" else body,received,state,if(state=="ringing")System.currentTimeMillis()+30000 else 0)
         if(id<0||suppressed)return id
         val r=db.find(id)?:return id
-        if(quiet){postSilent(c,r);return id}
+        if(state=="silent"){postSilent(c,r);return id}
         val p=Config.p(c);val ring=p.getBoolean("ringtone",true);val vibe=p.getBoolean("vibration",true)
         val ch=channel(c,ring,vibe)
         val open=activity(c,r,"call");val answer=activity(c,r,"answer")
