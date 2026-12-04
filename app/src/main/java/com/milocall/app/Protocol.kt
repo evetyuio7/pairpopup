@@ -24,7 +24,7 @@ object Marker {
 object Protocol {
     private val h=Handler(Looper.getMainLooper())
     private const val WINDOW=60000L
-    private const val DEDUP=120000L
+    private const val DEDUP=10000L
     private fun p(c:Context)=c.getSharedPreferences("protocol_v2",Context.MODE_PRIVATE)
     fun pending(c:Context)=p(c).getLong("expires",0)>System.currentTimeMillis()
     private fun digest(s:String)=MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString(""){ "%02x".format(it.toInt() and 255) }
@@ -37,7 +37,7 @@ object Protocol {
         val title=p.getString("title","Milo reminder").orEmpty().ifBlank{"Milo reminder"}
         val received=p.getLong("received",System.currentTimeMillis())
         clear(c)
-        if(source==Config.source(c)&&!Config.silenced(c)&&!Config.wasSilenced(c,received)){
+        if(source==Config.source(c)&&Config.p(c).getBoolean("listening",true)&&MiloListener.granted(c)&&!Config.silenced(c)&&!Config.wasSilenced(c,received)){
             Alerts.deliver(c,Config.account(c),id,title,"Milo sent a reminder, but the content notification did not arrive. Open Milo to read the message.",received)
             Config.status(c,"Trigger received · content timed out")
         }
@@ -89,7 +89,8 @@ class MiloListener:NotificationListenerService(){
         @Volatile var connected=false
         fun granted(c:Context):Boolean{
             val nm=c.getSystemService(android.app.NotificationManager::class.java)
-            return nm.isNotificationListenerAccessGranted(ComponentName(c,MiloListener::class.java))
+            val component=ComponentName(c,MiloListener::class.java)
+            return if(Build.VERSION.SDK_INT>=27)nm.isNotificationListenerAccessGranted(component) else android.provider.Settings.Secure.getString(c.contentResolver,"enabled_notification_listeners")?.split(":")?.any{ComponentName.unflattenFromString(it)==component}==true
         }
     }
     override fun onListenerConnected(){super.onListenerConnected();connected=true;Config.status(this,"Notification listener connected");Protocol.expire(this)}
@@ -103,7 +104,8 @@ class MiloListener:NotificationListenerService(){
         // Only inspect the selected source. Prefer expanded text; do not scan conversation history.
         try{
             val e=n.extras
-            val options=listOf(e.getCharSequence(Notification.EXTRA_BIG_TEXT),e.getCharSequence(Notification.EXTRA_TEXT),e.getCharSequence(Notification.EXTRA_TITLE))
+            val latest=Notification.MessagingStyle.extractMessagingStyleFromNotification(n)?.messages?.lastOrNull()?.text
+            val options=listOf(latest,e.getCharSequence(Notification.EXTRA_BIG_TEXT),e.getCharSequence(Notification.EXTRA_TEXT),e.getCharSequence(Notification.EXTRA_TITLE))
             val part=options.asSequence().filterNotNull().mapNotNull{Marker.parse(it.toString())}.firstOrNull()?:return
             Protocol.accept(this,pkg,sbn.key,sbn.postTime,part)
         }catch(_:RuntimeException){Config.status(this,"Could not process source notification")}

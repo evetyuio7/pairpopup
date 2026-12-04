@@ -23,7 +23,7 @@ class MainActivity:Activity(){
     override fun onPause(){handler.removeCallbacks(refresh);super.onPause()}
     private fun p()=Config.p(this)
     private fun setting(name:String,key:String,default:Boolean){
-        val sw=Switch(this).apply{text=name;setTextColor(UI.FG);isChecked=p().getBoolean(key,default);setOnCheckedChangeListener{_,on->p().edit().putBoolean(key,on).apply()}}
+        val sw=Switch(this).apply{text=name;setTextColor(UI.FG);isChecked=p().getBoolean(key,default);setOnCheckedChangeListener{_,on->p().edit().putBoolean(key,on).apply();if(key=="listening"&&!on){Protocol.clear(this@MainActivity);Config.status(this@MainActivity,"Listening paused")}}}
         UI.add(root,sw)
     }
     private fun render(){
@@ -57,7 +57,7 @@ class MainActivity:Activity(){
         Alerts.reconcile(this)
         val a=Config.account(this);val sil=Config.silenced(this);val q=Rules.quiet()
         val f=if(Build.VERSION.SDK_INT>=34)getSystemService(NotificationManager::class.java).canUseFullScreenIntent()else true
-        status.text="Source · "+sourceLabel()+"\n"+(if(MiloListener.connected)"Listener connected"else if(MiloListener.granted(this))"Access granted · waiting for listener"else"Notification access required")+"\n"+(if(Protocol.pending(this))"Waiting for reminder content\n"else"")+(if(sil)"Silenced until midnight"else"Reminders active")+"\n"+(if(q)"Quiet hours · silent only"else"Ringing window active")+"\n"+(if(Alerts.allowed(this))"Notifications enabled"else"Notifications disabled")+" · Full screen "+(if(f)"available"else"restricted")+"\n"+p().getString("status","Not checked yet")
+        status.text="Source · "+sourceLabel()+"\n"+(if(!p().getBoolean("listening",true))"Listening paused\n"else"")+(if(MiloListener.connected)"Listener connected"else if(MiloListener.granted(this))"Access granted · waiting for listener"else"Notification access required")+"\n"+(if(Protocol.pending(this))"Waiting for reminder content\n"else"")+(if(sil)"Silenced until midnight"else"Reminders active")+"\n"+(if(q)"Quiet hours · silent only"else"Ringing window active")+"\n"+(if(Alerts.allowed(this))"Notifications enabled"else"Notifications disabled")+" · Full screen "+(if(f)"available"else"restricted")+"\n"+p().getString("status","Not checked yet")
         val list=Db.get(this).history(a);val sig=list.joinToString("|"){it.id.toString()+":"+it.state}
         if(sig==signature&&history.childCount>0)return
         signature=sig;history.removeAllViews()
