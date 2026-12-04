@@ -12,7 +12,14 @@ object Rules {
         val t=at.atZone(ZoneId.of("Asia/Tokyo"))
         val minutes=t.hour*60+t.minute
         val weekday=t.dayOfWeek.value<=5
-        return minutes>=1320 || minutes<420 || (weekday && (minutes in 480 until 960 || minutes in 1080 until 1170)) || (t.dayOfWeek==DayOfWeek.FRIDAY && minutes in 1020 until 1080)
+        return weekday && minutes in 540 until 940
+    }
+    fun ringDuration(at: Instant = Instant.now()): Long {
+        if(quiet(at))return 0
+        val local=at.atZone(ZoneId.of("Asia/Tokyo"))
+        val school=local.toLocalDate().atTime(9,0).atZone(local.zone).toInstant()
+        val remaining=Duration.between(at,school).toMillis()
+        return if(local.dayOfWeek.value<=5&&remaining in 1L..30000L)remaining else 30000L
     }
     fun midnight(): Long = ZonedDateTime.now().toLocalDate().plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
 }

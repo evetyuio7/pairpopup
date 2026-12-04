@@ -18,7 +18,7 @@ class MainActivity:Activity(){
     private val handler=Handler(Looper.getMainLooper())
     private val refresh=object:Runnable{override fun run(){update();handler.postDelayed(this,2000)}}
     private var signature=""
-    override fun onCreate(b:Bundle?){super.onCreate(b);window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);val w=androidx.work.WorkManager.getInstance(this);w.cancelUniqueWork("milo-poll");w.cancelUniqueWork("milo-manual");p().edit().remove("account").remove("sender").apply();render()}
+    override fun onCreate(b:Bundle?){super.onCreate(b);window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);val w=androidx.work.WorkManager.getInstance(this);w.cancelUniqueWork("milo-poll");w.cancelUniqueWork("milo-manual");p().edit().remove("account").remove("sender").remove("chat").apply();render()}
     override fun onResume(){super.onResume();Protocol.expire(this);Alerts.reconcile(this);handler.removeCallbacks(refresh);handler.post(refresh)}
     override fun onPause(){handler.removeCallbacks(refresh);super.onPause()}
     private fun p()=Config.p(this)
@@ -45,9 +45,7 @@ class MainActivity:Activity(){
         UI.button(root,"Notification permission / settings"){if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),7)else openSettings(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,packageName))}
         UI.button(root,"Full-screen reminder permission"){if(Build.VERSION.SDK_INT>=34)openSettings(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,Uri.parse("package:"+packageName)))else UI.toast(this,"Not separately required on this Android version")}
         UI.button(root,"Battery optimization settings"){openSettings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))}
-        UI.note(root,"Notifications are processed when Android delivers them. Quiet hours use Tokyo time: weekdays 08–16 and 18–19:30, Friday 17–18, every night 22–07. Decline silences reminders until local midnight.")
-        val chat=EditText(this).apply{hint="https://…";setSingleLine(true);setText(p().getString("chat",""));inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI}
-        UI.note(root,"Open chat URL (optional)");UI.add(root,chat);UI.button(root,"Save chat URL"){val s=chat.text.toString().trim();val u=Uri.parse(s);if(s.isNotEmpty()&&(u.scheme!="https"||u.host.isNullOrBlank()))UI.toast(this,"Enter an HTTPS URL")else{p().edit().putString("chat",s).apply();UI.toast(this,"Saved")}}
+        UI.note(root,"Notifications are processed when Android delivers them. School quiet hours only: Monday–Friday 09:00–15:40 Japan time. All other times allow ringing. Decline still silences reminders until local midnight; Cancel silence early restores them.")
         UI.section(root,"HISTORY");history=LinearLayout(this).apply{orientation=1};UI.add(root,history)
         UI.note(root,"No inbox access, no OAuth, no network. Other apps and non-marker notification contents are ignored. Only matched reminders are stored locally.")
         update()
@@ -57,7 +55,7 @@ class MainActivity:Activity(){
         Alerts.reconcile(this)
         val a=Config.account(this);val sil=Config.silenced(this);val q=Rules.quiet()
         val f=if(Build.VERSION.SDK_INT>=34)getSystemService(NotificationManager::class.java).canUseFullScreenIntent()else true
-        status.text="Source · "+sourceLabel()+"\n"+(if(!p().getBoolean("listening",true))"Listening paused\n"else"")+(if(MiloListener.connected)"Listener connected"else if(MiloListener.granted(this))"Access granted · waiting for listener"else"Notification access required")+"\n"+(if(Protocol.pending(this))"Waiting for reminder content\n"else"")+(if(sil)"Silenced until midnight"else"Reminders active")+"\n"+(if(q)"Quiet hours · silent only"else"Ringing window active")+"\n"+(if(Alerts.allowed(this))"Notifications enabled"else"Notifications disabled")+" · Full screen "+(if(f)"available"else"restricted")+"\n"+p().getString("status","Not checked yet")
+        status.text="Source · "+sourceLabel()+"\n"+(if(!p().getBoolean("listening",true))"Listening paused\n"else"")+(if(MiloListener.connected)"Listener connected"else if(MiloListener.granted(this))"Access granted · waiting for listener"else"Notification access required")+"\n"+(if(Protocol.pending(this))"Waiting for reminder content\n"else"")+(if(sil)"Silenced until midnight"else"Reminders active")+"\n"+(if(q)"School hours · silent notifications"else"Outside school hours · ringing allowed")+"\n"+(if(Alerts.allowed(this))"Notifications enabled"else"Notifications disabled")+" · Ringtone "+(if(p().getBoolean("ringtone",true))"on"else"off")+" · Full screen "+(if(f)"available"else"restricted")+"\n"+p().getString("status","Not checked yet")
         val list=Db.get(this).history(a);val sig=list.joinToString("|"){it.id.toString()+":"+it.state}
         if(sig==signature&&history.childCount>0)return
         signature=sig;history.removeAllViews()

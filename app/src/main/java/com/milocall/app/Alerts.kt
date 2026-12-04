@@ -38,9 +38,11 @@ object Alerts {
         reconcile(c)
         val db=Db.get(c)
         val suppressed=Config.silenced(c)||Config.wasSilenced(c,received)
-        val quiet=Rules.quiet()||Rules.quiet(java.time.Instant.ofEpochMilli(received))||Rules.quiet(java.time.Instant.now().plusSeconds(30))||db.active()!=null
+        val now=java.time.Instant.now()
+        val ringMs=Rules.ringDuration(now)
+        val quiet=ringMs==0L||db.active()!=null
         val state=if(suppressed)"suppressed" else if(quiet||!allowed(c))"silent" else "ringing"
-        val id=db.insert(account,msg,title,if(suppressed)"" else body,received,state,if(state=="ringing")System.currentTimeMillis()+30000 else 0)
+        val id=db.insert(account,msg,title,if(suppressed)"" else body,received,state,if(state=="ringing")now.toEpochMilli()+ringMs else 0)
         if(id<0||suppressed)return id
         val r=db.find(id)?:return id
         if(state=="silent"){postSilent(c,r);return id}
@@ -49,21 +51,21 @@ object Alerts {
         val open=activity(c,r,"call");val answer=activity(c,r,"answer")
         val n=Notification.Builder(c,ch).setSmallIcon(R.drawable.ic_milo).setContentTitle("Milo · Reminder").setContentText(r.title)
             .setContentIntent(open).setCategory(Notification.CATEGORY_REMINDER).setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setTimeoutAfter(30000).setOnlyAlertOnce(true).setAutoCancel(false)
+            .setTimeoutAfter(ringMs).setOnlyAlertOnce(true).setAutoCancel(false)
             .addAction(Notification.Action.Builder(null,"Answer",answer).build())
             .addAction(Notification.Action.Builder(null,"Decline",decline(c,r)).build())
         if(p.getBoolean("fullscreen",false)&&(Build.VERSION.SDK_INT<34||manager(c).canUseFullScreenIntent()))n.setFullScreenIntent(open,true)
         val built=n.build()
         if(ring||vibe)built.flags=built.flags or Notification.FLAG_INSISTENT
         manager(c).notify(notificationId(id),built)
-        WorkManager.getInstance(c).enqueueUniqueWork("milo-timeout-"+id,ExistingWorkPolicy.REPLACE,OneTimeWorkRequestBuilder<TimeoutWorker>().setInitialDelay(30,TimeUnit.SECONDS).setInputData(workDataOf("id" to id)).build())
-        handler.postDelayed({timeout(c.applicationContext,id)},30000)
+        WorkManager.getInstance(c).enqueueUniqueWork("milo-timeout-"+id,ExistingWorkPolicy.REPLACE,OneTimeWorkRequestBuilder<TimeoutWorker>().setInitialDelay(ringMs,TimeUnit.MILLISECONDS).setInputData(workDataOf("id" to id)).build())
+        handler.postDelayed({timeout(c.applicationContext,id)},ringMs+100)
         return id
     }
     fun postSilent(c:Context,r:Reminder){
         silentChannel(c);if(!allowed(c))return
         val n=Notification.Builder(c,SILENT).setSmallIcon(R.drawable.ic_milo).setContentTitle(if(r.state=="missed")"Missed Milo reminder" else "Milo reminder")
-            .setContentText(r.title).setContentIntent(activity(c,r,"read")).setAutoCancel(true).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PRIVATE).setCategory(Notification.CATEGORY_REMINDER).build()
+            .setContentText(r.title).setContentIntent(activity(c,r,"read")).setSilent(true).setAutoCancel(true).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PRIVATE).setCategory(Notification.CATEGORY_REMINDER).build()
         manager(c).notify(notificationId(r.id),n)
     }
     @Synchronized fun timeout(c:Context,id:Long){

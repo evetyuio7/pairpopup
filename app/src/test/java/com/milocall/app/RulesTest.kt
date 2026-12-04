@@ -16,14 +16,20 @@ class RulesTest{
    assertNull(Marker.parse("Normal text [[MILOCALLV1]]"))
  }
  @Test fun quietHours(){
-   fun quiet(s:String)=Rules.quiet(LocalDateTime.parse(s).atZone(ZoneId.of("Asia/Tokyo")).toInstant())
+   fun at(s:String)=LocalDateTime.parse(s).atZone(ZoneId.of("Asia/Tokyo")).toInstant()
+   fun quiet(s:String)=Rules.quiet(at(s))
+   assertFalse(quiet("2026-12-04T08:59:59"))
    assertTrue(quiet("2026-12-04T09:00"))
-   assertTrue(quiet("2026-12-04T15:40"))
-   assertFalse(quiet("2026-12-04T16:00"))
-   assertTrue(quiet("2026-12-04T17:00"))
-   assertTrue(quiet("2026-12-04T18:30"))
-   assertTrue(quiet("2026-12-05T22:00"))
-   assertTrue(quiet("2026-12-05T06:59"))
+   assertTrue(quiet("2026-12-04T15:39:59"))
+   assertFalse(quiet("2026-12-04T15:40"))
+   assertFalse(quiet("2026-12-04T17:00"))
+   assertFalse(quiet("2026-12-04T18:30"))
+   assertFalse(quiet("2026-12-04T23:00"))
+   assertFalse(quiet("2026-12-05T00:00"))
    assertFalse(quiet("2026-12-05T10:00"))
+   assertFalse(quiet("2026-12-06T10:00"))
+   assertEquals(10000L,Rules.ringDuration(at("2026-12-04T08:59:50")))
+   assertEquals(0L,Rules.ringDuration(at("2026-12-04T09:00")))
+   assertEquals(30000L,Rules.ringDuration(at("2026-12-04T15:40")))
  }
 }

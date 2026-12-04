@@ -62,10 +62,13 @@ class ReminderActivity:Activity(){
         if(r==null||(r.account!="local-test"&&r.account!=Config.account(this))||r.state=="suppressed"){UI.add(root,UI.text(this,"Reminder unavailable",24));UI.button(root,"Done"){finish()};return}
         if(!history)Alerts.answer(this,id)
         UI.section(root,"MILO REMINDER");UI.add(root,UI.text(this,r.title,28,UI.FG,true));UI.add(root,UI.text(this,r.body,17,UI.FG))
-        val url=Config.p(this).getString("chat","").orEmpty()
-        UI.button(root,"Open chat with Milo",true){
-            val u=android.net.Uri.parse(url)
-            if(u.scheme!="https"||u.host.isNullOrBlank())UI.toast(this,"Configure an HTTPS chat URL in settings")else try{startActivity(Intent(Intent.ACTION_VIEW,u))}catch(_:Exception){UI.toast(this,"No browser available")}
+        UI.button(root,"Open Milo",true){
+            if(getSystemService(KeyguardManager::class.java).isKeyguardLocked)return@button
+            val pkg=Config.source(this)
+            if(pkg.isBlank()){UI.toast(this,"Select Muse as the source app in Milo Call");return@button}
+            val launch=packageManager.getLaunchIntentForPackage(pkg)
+            if(launch==null){UI.toast(this,"Selected app is unavailable");return@button}
+            try{startActivity(launch);finish()}catch(_:Exception){UI.toast(this,"Android could not open the selected app")}
         }
         UI.button(root,"Done"){finish()}
     }
