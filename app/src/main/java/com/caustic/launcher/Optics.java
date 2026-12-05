@@ -11,6 +11,8 @@ final class Optics {
  uniform shader backdrop;
  uniform float2 extent;
  uniform float2 origin;
+ uniform float2 axisX;
+ uniform float2 axisY;
  uniform float corner;
  uniform float depth;
  uniform float shine;
@@ -31,7 +33,8 @@ final class Optics {
    n = normalize(n)*sign(pos+float2(0.0001));
    float edge = 1.0-smoothstep(0.0,max(1.0,depth*1.6),-d);
    float bend = edge*edge*depth*(0.55+press*0.25);
-   float2 uv = xy+origin+n*bend;
+   float2 local = xy+n*bend;
+   float2 uv = origin+axisX*local.x+axisY*local.y;
    half4 a = backdrop.eval(uv);
    float3 col=float3(a.rgb);
    if(quality>0.5 && edge>0.015){half4 r=backdrop.eval(uv+n*edge*depth*0.075);half4 b=backdrop.eval(uv-n*edge*depth*0.075);col=float3(r.r,a.g,b.b);}
@@ -66,15 +69,18 @@ final class Optics {
   @Override protected void onDraw(Canvas c){scene.build(getWidth(),getHeight());if(scene.shader!=null){p.setShader(scene.shader);c.drawRect(0,0,getWidth(),getHeight(),p);p.setShader(null);}}
  }
  static class Lens extends FrameLayout {
-  final Home home; final float radius;final boolean icon;final Paint paint=new Paint(3);RuntimeShader material;int lastGeneration=-1;final int[] loc=new int[2],base=new int[2];
+  final Home home; final float radius;final boolean icon;final Paint paint=new Paint(3);RuntimeShader material;int lastGeneration=-1;final Matrix lensMatrix=new Matrix(),wallMatrix=new Matrix(),inverse=new Matrix();final float[] points=new float[6],previous=new float[]{Float.NaN,0,0,0,0,0};final Rect visible=new Rect();android.view.ViewTreeObserver observer;final android.view.ViewTreeObserver.OnPreDrawListener tracker=()->{if(getGlobalVisibleRect(visible)&&updateTransform())invalidate();return true;};
   float tintOverride=-1,shadeOverride=-1;
   Lens(Home h,float radius,boolean icon){super(h);home=h;this.radius=radius;this.icon=icon;setWillNotDraw(false);}
+  @Override protected void onAttachedToWindow(){super.onAttachedToWindow();observer=getViewTreeObserver();observer.addOnPreDrawListener(tracker);}
+  @Override protected void onDetachedFromWindow(){if(observer!=null&&observer.isAlive())observer.removeOnPreDrawListener(tracker);observer=null;super.onDetachedFromWindow();}
+  boolean updateTransform(){if(home.wall==null)return false;lensMatrix.reset();wallMatrix.reset();transformMatrixToGlobal(lensMatrix);home.wall.transformMatrixToGlobal(wallMatrix);if(!wallMatrix.invert(inverse))return false;points[0]=0;points[1]=0;points[2]=1;points[3]=0;points[4]=0;points[5]=1;lensMatrix.mapPoints(points);inverse.mapPoints(points);boolean changed=Float.isNaN(previous[0]);for(int i=0;i<6;i++)changed|=Math.abs(points[i]-previous[i])>.002f;if(changed)System.arraycopy(points,0,previous,0,6);return changed;}
   @Override protected void onDraw(Canvas c){super.onDraw(c);Scene s=home.scene;if(s.shader==null||getWidth()<2||getHeight()<2)return;
    if(!shaderFailed&&c.isHardwareAccelerated())try{
     if(material==null)material=new RuntimeShader(SOURCE);
     if(lastGeneration!=s.generation){material.setInputShader("backdrop",s.shader);lastGeneration=s.generation;}
-    getLocationOnScreen(loc);home.wall.getLocationOnScreen(base);
-    material.setFloatUniform("extent",getWidth(),getHeight());material.setFloatUniform("origin",loc[0]-base[0],loc[1]-base[1]);material.setFloatUniform("corner",Math.min(home.dp(radius),Math.min(getWidth(),getHeight())*.48f));
+    updateTransform();
+    material.setFloatUniform("extent",getWidth(),getHeight());material.setFloatUniform("origin",points[0],points[1]);material.setFloatUniform("axisX",points[2]-points[0],points[3]-points[1]);material.setFloatUniform("axisY",points[4]-points[0],points[5]-points[1]);material.setFloatUniform("corner",Math.min(home.dp(radius),Math.min(getWidth(),getHeight())*.48f));
     float scale=home.dp(1);float depth=Math.min(Math.min(getWidth(),getHeight())*.23f,scale*(icon?10:17)*home.p.getInt("refraction",85)/85f);
     material.setFloatUniform("depth",Math.max(1,depth));material.setFloatUniform("shine",home.p.getInt("shine",85)/100f);int color=home.p.getInt("tint",0xffa5baff);
     material.setFloatUniform("tone",Color.red(color)/255f,Color.green(color)/255f,Color.blue(color)/255f);
