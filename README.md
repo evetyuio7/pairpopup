@@ -20,3 +20,5 @@ The workflow builds the actual 1.1 source using the same signer as 2.0, then the
 2.1: refraction tracks visible lens transforms on pre-draw (including scroll, scale and page movement). Customize, folder rename and clear-Home confirmation now use the same live wallpaper-sampling material as the launcher. System dialogs remain native. Nested content is not captured.
 
 2.1 direct dragging: hold an app briefly and move without entering Edit, including from Search or Library; release without moving opens the context menu. Live icon reflow preview, haptic folder dwell, edge paging, dock drops. Library-only apps groups items not placed on Home; all remain in normal library/search/settings. Layout lock remains respected. No private vault. Physical-device gesture testing required.
+
+Custom glass list popups also cover wallpaper, appearance, tint, folder selection, app selection, widget gallery/options, backup menu and page chooser. Android's system dialogs and some native confirmations remain unchanged.
