@@ -18,6 +18,7 @@ final class Optics {
  uniform float tint;
  uniform float shade;
  uniform float press;
+ uniform float quality;
  half4 main(float2 xy) {
    float2 h = extent * 0.5;
    float rad = min(corner, min(h.x,h.y)-0.5);
@@ -32,9 +33,8 @@ final class Optics {
    float bend = edge*edge*depth*(0.55+press*0.25);
    float2 uv = xy+origin+n*bend;
    half4 a = backdrop.eval(uv);
-   half4 r = backdrop.eval(uv+n*edge*depth*0.075);
-   half4 b = backdrop.eval(uv-n*edge*depth*0.075);
-   float3 col=float3(r.r,a.g,b.b);
+   float3 col=float3(a.rgb);
+   if(quality>0.5 && edge>0.015){half4 r=backdrop.eval(uv+n*edge*depth*0.075);half4 b=backdrop.eval(uv-n*edge*depth*0.075);col=float3(r.r,a.g,b.b);}
    col=mix(col,tone,tint);
    col=col*(1.0-shade);
    float lit=max(0.0,dot(n,normalize(float2(-0.55,-0.85))));
@@ -79,7 +79,7 @@ final class Optics {
     material.setFloatUniform("depth",Math.max(1,depth));material.setFloatUniform("shine",home.p.getInt("shine",85)/100f);int color=home.p.getInt("tint",0xffa5baff);
     material.setFloatUniform("tone",Color.red(color)/255f,Color.green(color)/255f,Color.blue(color)/255f);
     String mode=home.mode();float tint=tintOverride>=0?tintOverride:icon&&mode.equals("Tinted")?.28f:.045f;float shade=shadeOverride>=0?shadeOverride:icon&&mode.equals("Dark glass")?.37f:.06f;
-    material.setFloatUniform("tint",tint);material.setFloatUniform("shade",shade);material.setFloatUniform("press",isPressed()?1f:0f);
+    material.setFloatUniform("tint",tint);material.setFloatUniform("shade",shade);material.setFloatUniform("press",isPressed()?1f:0f);material.setFloatUniform("quality",home.p.getBoolean("hq",false)?1f:0f);
     paint.setShader(material);c.drawRect(0,0,getWidth(),getHeight(),paint);paint.setShader(null);return;
    }catch(RuntimeException ex){shaderFailed=true;android.util.Log.e("CausticOptics","AGSL unavailable",ex);}
    paint.setShader(null);paint.setColor(0x373c567c);c.drawRoundRect(0,0,getWidth(),getHeight(),home.dp(radius),home.dp(radius),paint);
