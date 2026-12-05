@@ -1,7 +1,31 @@
 #!/usr/bin/env bash
 set -euo pipefail
 adb wait-for-device
+adb install Caustic-previous-test.apk
+adb shell am start -W -n com.caustic.launcher/.Home
+sleep 2
+adb shell am force-stop com.caustic.launcher
+# Seed ordinary launcher preferences in the isolated debug emulator, not on a real user's phone.
+cat > /tmp/old-layout.xml <<'XML'
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+ <boolean name="initialized" value="true" />
+ <boolean name="welcome" value="true" />
+ <boolean name="auto_add" value="false" />
+ <int name="refraction" value="117" />
+ <string name="mode">Tinted</string>
+ <string name="pages">[[],[],[]]</string>
+ <string name="dock">[]</string>
+ <string name="folders">[]</string>
+ <string name="widgets">[]</string>
+</map>
+XML
+adb shell run-as com.caustic.launcher mkdir -p shared_prefs
+adb shell 'run-as com.caustic.launcher sh -c "cat > shared_prefs/caustic.xml"' < /tmp/old-layout.xml
 adb install -r Caustic.apk
+adb shell run-as com.caustic.launcher cat shared_prefs/caustic.xml | grep -F 'name="refraction" value="117"'
+echo 'PASS: previous source upgraded using same certificate; stored settings survive.'
+
 adb logcat -c
 adb shell am start -W -n com.caustic.launcher/.Home
 sleep 4
@@ -37,6 +61,7 @@ adb shell uiautomator dump /sdcard/customize.xml
 adb pull /sdcard/customize.xml /tmp/customize.xml
 grep -F 'Backup / restore' /tmp/customize.xml
 grep -F 'Manage pages' /tmp/customize.xml
+adb exec-out screencap -p > caustic-customize.png
 adb shell input keyevent 4
 sleep 1
 adb shell uiautomator dump /sdcard/caustic.xml

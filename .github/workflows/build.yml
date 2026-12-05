@@ -3,6 +3,11 @@ on:
   push:
     branches: [glass-launcher]
   workflow_dispatch:
+    inputs:
+      require_persistent_signing:
+        description: 'Require configured private signing key (recommended for personal releases)'
+        type: boolean
+        default: true
 permissions:
   contents: read
 jobs:
@@ -10,6 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -26,6 +33,7 @@ jobs:
       - name: Restore private signing key
         env:
           CAUSTIC_KEYSTORE_B64: ${{ secrets.CAUSTIC_KEYSTORE_B64 }}
+          REQUIRE_KEY: ${{ inputs.require_persistent_signing }}
         run: |
           mkdir -p "$HOME/.android"
           if [ -n "$CAUSTIC_KEYSTORE_B64" ]; then
@@ -33,11 +41,24 @@ jobs:
             chmod 600 "$HOME/.android/debug.keystore"
             keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
             echo 'Persistent private key configured' > signing-mode.txt
+          elif [ "$REQUIRE_KEY" = 'true' ]; then
+            echo 'Private signing key not configured' >&2
+            exit 1
           else
             echo 'TEST ONLY: ephemeral debug key; updates NOT guaranteed' > signing-mode.txt
           fi
       - name: Compile
         run: gradle :app:assembleDebug --stacktrace
+      - name: Build prior source with identical test signer
+        run: |
+          mkdir -p /tmp/caustic-previous
+          git archive d98b84b4df6ca6dbd8fc03c448211f428f827330 | tar -x -C /tmp/caustic-previous
+          (cd /tmp/caustic-previous && gradle :app:assembleDebug --stacktrace)
+          cp /tmp/caustic-previous/app/build/outputs/apk/debug/app-debug.apk Caustic-previous-test.apk
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$signer" verify --print-certs Caustic-previous-test.apk | grep 'certificate SHA-256 digest' > /tmp/old-signer
+          "$signer" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep 'certificate SHA-256 digest' > /tmp/new-signer
+          diff /tmp/old-signer /tmp/new-signer
       - name: Package
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk Caustic.apk
@@ -54,6 +75,11 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
+          name: Caustic-upgrade-fixture
+          path: Caustic-previous-test.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
           name: Caustic-source
           path: Caustic-source.zip
           if-no-files-found: error
@@ -66,6 +92,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: Caustic-APK
+      - uses: actions/download-artifact@v4
+        with:
+          name: Caustic-upgrade-fixture
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
