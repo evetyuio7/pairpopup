@@ -1,8 +1,8 @@
-name: Build Android APK
+name: Build ThumbArc APK
 on:
-  workflow_dispatch:
   push:
-    branches: [main, master]
+    branches: [thumbarc]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -10,37 +10,54 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Unzip PairPulse source
-        run: |
-          unzip -o PairPulse-source.zip
-          mv PairPulse/* .
-          base64 -d PulseOS-V2-delta.b64 > /tmp/pulse-v2.tar.xz
-          echo 'b378e4a4b67da263140d8e7205be0a4b8508aa09090954752bc6c6eb937a7140  /tmp/pulse-v2.tar.xz' | sha256sum -c -
-          tar -xJf /tmp/pulse-v2.tar.xz
-          test -f app/src/main/java/com/pairpulse/app/Dashboard.java
-          python3 apply-v3.py
-          python3 apply-v4.py
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - name: Ensure Android SDK packages are installed
-        shell: bash
+      - name: Ensure SDK
         run: |
-          set -euo pipefail
-          sdk_root="${ANDROID_HOME:?ANDROID_HOME is not set}"
+          sdk_root="${ANDROID_HOME:?}"
           if [[ ! -f "$sdk_root/platforms/android-35/android.jar" || ! -x "$sdk_root/build-tools/35.0.0/aapt2" ]]; then
-            yes | "$sdk_root/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk_root" --licenses > /dev/null
             "$sdk_root/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk_root" "platforms;android-35" "build-tools;35.0.0"
           fi
-          test -f "$sdk_root/platforms/android-35/android.jar"
-          test -x "$sdk_root/build-tools/35.0.0/aapt2"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: gradle :app:assembleDebug --stacktrace
+      - name: Compile and test
+        run: gradle :app:testDebugUnitTest :app:assembleDebug --stacktrace
+      - name: Package
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk ThumbArc.apk
+          gradle wrapper --gradle-version 8.9
+          zip -q -r ThumbArc-source.zip app/src app/build.gradle build.gradle settings.gradle gradle.properties gradlew gradlew.bat gradle README.md .github/workflows/build.yml smoke-test.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: PairPulse-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: ThumbArc-APK
+          path: ThumbArc.apk
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ThumbArc-source
+          path: ThumbArc-source.zip
+          if-no-files-found: error
+  runtime-smoke:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ThumbArc-APK
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: bash smoke-test.sh
