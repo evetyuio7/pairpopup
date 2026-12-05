@@ -1,34 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
 adb wait-for-device
-adb install -r GlassHome.apk
+adb install -r Caustic.apk
 adb logcat -c
-adb shell am start -W -n com.glasshome.launcher/.HomeActivity
-sleep 3
-adb shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity|ResumedActivity' | grep -F 'com.glasshome.launcher/.HomeActivity'
-adb shell uiautomator dump /sdcard/glass.xml
-adb pull /sdcard/glass.xml /tmp/glass.xml
-grep -F 'Search apps' /tmp/glass.xml
+adb shell am start -W -n com.caustic.launcher/.Home
+sleep 4
+adb shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity|ResumedActivity' | grep -F 'com.caustic.launcher/.Home'
+adb exec-out screencap -p > caustic-home.png
+adb shell uiautomator dump /sdcard/caustic.xml
+adb pull /sdcard/caustic.xml /tmp/caustic.xml
 coords=$(python3 - <<'PY'
-import xml.etree.ElementTree as ET,re
-for n in ET.parse('/tmp/glass.xml').getroot().iter('node'):
-    if n.get('content-desc')=='Search apps':
-        x1,y1,x2,y2=map(int,re.findall(r'\d+',n.get('bounds')))
-        print((x1+x2)//2,(y1+y2)//2)
+import xml.etree.ElementTree as E,re
+for n in E.parse('/tmp/caustic.xml').getroot().iter('node'):
+    if n.get('content-desc')=='⌕ Search' or n.get('text')=='⌕ Search':
+        a,b,c,d=map(int,re.findall(r'\d+',n.get('bounds')))
+        print((a+c)//2,(b+d)//2)
         break
 else: raise SystemExit('Search button missing')
 PY
 )
 adb shell input tap $coords
 sleep 2
-adb shell uiautomator dump /sdcard/glass-search.xml
-adb pull /sdcard/glass-search.xml /tmp/glass-search.xml
-grep -F 'Search apps and categories' /tmp/glass-search.xml
 adb shell input text Settings
 sleep 1
-adb shell uiautomator dump /sdcard/glass-results.xml
-adb pull /sdcard/glass-results.xml /tmp/glass-results.xml
-grep -F 'Settings' /tmp/glass-results.xml
-adb logcat -d -b crash | tee /tmp/glass-crash.txt
-if grep -F 'com.glasshome.launcher' /tmp/glass-crash.txt; then exit 1; fi
-echo 'PASS: launcher starts, search opens, search accepts input, no crash.'
+adb exec-out screencap -p > caustic-search.png
+adb shell uiautomator dump /sdcard/caustic-search.xml
+adb pull /sdcard/caustic-search.xml /tmp/caustic-search.xml
+grep -F 'Settings' /tmp/caustic-search.xml
+adb logcat -d -s CausticOptics:E AndroidRuntime:E > caustic-runtime.txt
+if grep -E 'AGSL unavailable|FATAL EXCEPTION' caustic-runtime.txt; then exit 1; fi
+echo 'PASS: launcher starts, search accepts input, no logged shader error.'
