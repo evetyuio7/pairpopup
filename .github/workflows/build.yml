@@ -23,6 +23,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Restore private signing key
+        env:
+          CAUSTIC_KEYSTORE_B64: ${{ secrets.CAUSTIC_KEYSTORE_B64 }}
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ -n "$CAUSTIC_KEYSTORE_B64" ]; then
+            printf '%s' "$CAUSTIC_KEYSTORE_B64" | base64 --decode > "$HOME/.android/debug.keystore"
+            chmod 600 "$HOME/.android/debug.keystore"
+            keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
+            echo 'Persistent private key configured' > signing-mode.txt
+          else
+            echo 'TEST ONLY: ephemeral debug key; updates NOT guaranteed' > signing-mode.txt
+          fi
       - name: Compile
         run: gradle :app:assembleDebug --stacktrace
       - name: Package
@@ -37,6 +50,7 @@ jobs:
           path: |
             Caustic.apk
             signing-certificate.txt
+            signing-mode.txt
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:

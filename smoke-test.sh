@@ -35,8 +35,8 @@ adb shell input tap $gear
 sleep 1
 adb shell uiautomator dump /sdcard/customize.xml
 adb pull /sdcard/customize.xml /tmp/customize.xml
-grep -F 'Set default launcher' /tmp/customize.xml
-grep -F 'Appearance' /tmp/customize.xml
+grep -F 'Backup / restore' /tmp/customize.xml
+grep -F 'Manage pages' /tmp/customize.xml
 adb shell input keyevent 4
 sleep 1
 adb shell uiautomator dump /sdcard/caustic.xml
