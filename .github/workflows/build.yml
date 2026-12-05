@@ -1,8 +1,8 @@
-name: Build Android APK
+name: Build PulseOS Glass APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches: [pulseos-glass]
 permissions:
   contents: read
 jobs:
@@ -20,6 +20,7 @@ jobs:
           test -f app/src/main/java/com/pairpulse/app/Dashboard.java
           python3 apply-v3.py
           python3 apply-v4.py
+          python3 apply-v5-glass.py
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
