@@ -1,8 +1,8 @@
-name: Build PulseStack APK
+name: Build PulseStack Glass APK
 on:
   workflow_dispatch:
   push:
-    branches: [pulsestack, main]
+    branches: [pulsestack-glass]
 permissions:
   contents: read
 jobs:

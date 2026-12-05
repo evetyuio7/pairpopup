@@ -6,3 +6,6 @@ Build with Gradle 8.9, SDK 35, Java 17. Independent of PulseOS.
 
 ## 1.3
 Notification taps send the original content PendingIntent with visible-activity launch options. The shade waits for an activity transition rather than immediately finishing; a canceled or non-launching destination offers an explicit app-launch fallback. New installs show message previews while unlocked by default; existing privacy preferences are preserved. The control card provides a direct media volume slider, native sound UI and system-managed Wi-Fi, mobile data and Bluetooth controls. Lock-screen entry remains opt-in, with no private content or device controls while locked; the unlock button uses Android authentication. No full-screen alarm permission or privileged connectivity workarounds.
+
+## 1.4-glass preview
+Caustic-inspired directional edge highlights and gradients for cards, tiles and shade handle. This is not backdrop refraction: the shade cannot sample another app's pixels. Notification privacy, grouping and actions unchanged. Original pulsestack branch untouched.

@@ -14,7 +14,8 @@ final class Prefs {
  static int card(Context c){return p(c).getBoolean("light",false)?0xffe1e7f1:0xff343e50;}
  static int backdrop(Context c){return p(c).getBoolean("light",false)?0xffeaf0f8:0xff151e2e;}
  static int radius(Context c){return dp(c,p(c).getInt("radius",22));}
- static GradientDrawable rounded(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(radius);return d;}
+ static int mix(int a,int b,float f){return Color.argb(Color.alpha(a),Math.round(Color.red(a)*(1-f)+Color.red(b)*f),Math.round(Color.green(a)*(1-f)+Color.green(b)*f),Math.round(Color.blue(a)*(1-f)+Color.blue(b)*f));}
+ static GradientDrawable rounded(int color,int radius){GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{mix(color,0xffbddeff,.23f),color,mix(color,0xff17233d,.15f),mix(color,0xffacc9ff,.09f)});d.setCornerRadius(radius);d.setStroke(1,0x66b9d4ff);return d;}
  static TextView text(Context c,String s,int size,int color){TextView t=new TextView(c);t.setText(s);t.setTextSize(size);t.setTextColor(color);return t;}
  static int duration(Context c){return p(c).getInt("speed",300);}
  static LinearLayout vertical(Context c){LinearLayout l=new LinearLayout(c);l.setOrientation(LinearLayout.VERTICAL);return l;}
