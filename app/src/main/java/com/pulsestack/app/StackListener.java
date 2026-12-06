@@ -9,7 +9,7 @@ public class StackListener extends NotificationListenerService {
  @Override public void onListenerConnected(){super.onListenerConnected();live=this;changed();}
  @Override public void onListenerDisconnected(){if(live==this)live=null;changed();super.onListenerDisconnected();}
  @Override public void onDestroy(){if(live==this)live=null;changed();super.onDestroy();}
- @Override public void onNotificationPosted(StatusBarNotification n){changed();}
+ @Override public void onNotificationPosted(StatusBarNotification n){changed();ShadeService service=ShadeService.live;if(service!=null)service.incoming(n);}
  @Override public void onNotificationRemoved(StatusBarNotification n){changed();}
  void changed(){OpenShade a=OpenShade.live;if(a!=null)a.scheduleRefresh();}
  static boolean eligible(StatusBarNotification n){

@@ -9,3 +9,5 @@ Notification taps send the original content PendingIntent with visible-activity 
 
 ## 1.4-glass preview
 Caustic-inspired directional edge highlights and gradients for cards, tiles and shade handle. This is not backdrop refraction: the shade cannot sample another app's pixels. Notification privacy, grouping and actions unchanged. Original pulsestack branch untouched.
+
+1.5: explicit Caustic theme file import, own-wallpaper AGSL card refraction on Android 13+, translucent shade and drag preview with wallpaper transition, optional generic app-name banners. Native notifications remain intact; no cross-app capture. Full notification UI opens on gesture release; preview does not display private notification content. Some settings and clock styling remain native/approximate. No history or message data exported.

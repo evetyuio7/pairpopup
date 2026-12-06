@@ -15,7 +15,7 @@ import java.util.*;
 public class OpenShade extends Activity {
  static volatile OpenShade live;
  final Handler h=new Handler(Looper.getMainLooper());
- LinearLayout panel,list; ScrollView scroll; TextView clock,date,summary; MediaPanel media; ControlPanel quick; boolean openingDestination; int launchToken;
+ SharedGlass.Scene glassScene;SharedGlass.Wallpaper glassWall;FrameLayout shadeRoot; android.animation.ValueAnimator shadeMotion; float reveal=1;LinearLayout panel,list; ScrollView scroll; TextView clock,date,summary; MediaPanel media; ControlPanel quick; boolean openingDestination; int launchToken;
  final Set<String> expanded=new HashSet<>();
  boolean closing=false,wasLocked=false,receiverRegistered=false,foreground=false,startupFailed=false;
  String confirmGroup="";long confirmUntil=0;
@@ -44,7 +44,7 @@ public class OpenShade extends Activity {
   @Override public boolean onTouchEvent(MotionEvent e){if(edge&&e.getActionMasked()==MotionEvent.ACTION_UP&&y-e.getY()>dp(25)){close(true);return true;}return edge||super.onTouchEvent(e);}
  }
  void updateClock(){if(clock!=null)clock.setText(new SimpleDateFormat("HH:mm",Locale.getDefault()).format(new Date()));if(date!=null)date.setText(new SimpleDateFormat("EEEE, MMMM d",Locale.getDefault()).format(new Date()));}
- TextView action(String text,Runnable r){TextView v=Prefs.text(this,text,13,Prefs.fg(this));v.setGravity(Gravity.CENTER);v.setPadding(dp(12),dp(8),dp(12),dp(8));v.setBackground(Prefs.rounded(Prefs.card(this),dp(14)));v.setOnClickListener(w->r.run());return v;}
+ TextView action(String text,Runnable r){TextView v=Prefs.text(this,text,13,Prefs.fg(this));v.setGravity(Gravity.CENTER);v.setPadding(dp(12),dp(8),dp(12),dp(8));v.setBackground(Prefs.rounded(Prefs.card(this),dp(14)));SharedGlass.attach(this,v,dp(14));v.setOnClickListener(w->r.run());return v;}
  void launch(Intent i){if(locked()||!foreground)return;try{openingDestination=true;startActivity(i);checkLaunch(++launchToken,null);}catch(Exception e){openingDestination=false;Prefs.toast(this,"Unable to open app");}}
  void checkLaunch(int token,String pkg){h.postDelayed(()->{if(token!=launchToken||!foreground||!openingDestination||isFinishing()||locked())return;openingDestination=false;if(pkg!=null)offerFallback(pkg);else Prefs.toast(this,"Android did not open the destination.");},1700);}
  void offerFallback(String pkg){if(!foreground||locked()||isFinishing())return;Intent intent=getPackageManager().getLaunchIntentForPackage(pkg);if(intent==null){Prefs.toast(this,"Open this notification in the original Android shade");return;}
@@ -64,30 +64,32 @@ public class OpenShade extends Activity {
  void show(){
   if(panel!=null)return;
   closing=false;confirmGroup="";expanded.clear();
-  ShadeLayout v=new ShadeLayout(this);v.setOrientation(1);int bg=Prefs.backdrop(this);int opacity=p().getInt("opacity",98);v.setBackgroundColor((bg&0xffffff)|((opacity*255/100)<<24));v.setPadding(dp(14),dp(12),dp(14),dp(10));
+  ShadeLayout v=new ShadeLayout(this);v.setOrientation(1);int bg=Prefs.backdrop(this);int opacity=p().getInt("opacity",98);v.setBackgroundColor(android.graphics.Color.TRANSPARENT);v.setPadding(dp(14),dp(12),dp(14),dp(10));
   LinearLayout header=Prefs.vertical(this);header.setPadding(dp(4),0,dp(4),dp(8));v.addView(header);
   TextView grip=Prefs.text(this,"━━━━",13,Prefs.secondary(this));grip.setGravity(Gravity.CENTER);header.addView(grip);
   LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);header.addView(top);
   LinearLayout time=Prefs.vertical(this);top.addView(time,new LinearLayout.LayoutParams(0,-2,1));
-  clock=Prefs.text(this,"",40,Prefs.fg(this));clock.setTypeface(null,Typeface.BOLD);time.addView(clock);
+  clock=Prefs.text(this,"",58,0xffd9e8ff);clock.setAlpha(.72f);clock.setTypeface(null,Typeface.BOLD);time.addView(clock);
   date=Prefs.text(this,"",14,Prefs.secondary(this));time.addView(date);updateClock();
   TextView exit=action("×",()->close(true));exit.setTextSize(26);exit.setContentDescription("Close shade");top.addView(exit,new LinearLayout.LayoutParams(dp(52),dp(52)));
   TextView heading=Prefs.text(this,"Notification Centre",22,Prefs.fg(this));heading.setTypeface(null,Typeface.BOLD);header.addView(heading);
   summary=Prefs.text(this,"",12,Prefs.secondary(this));header.addView(summary);
-  View.OnTouchListener up=new View.OnTouchListener(){float sy;public boolean onTouch(View w,MotionEvent e){if(e.getActionMasked()==MotionEvent.ACTION_DOWN){sy=e.getRawY();return true;}if(e.getActionMasked()==MotionEvent.ACTION_UP){if(sy-e.getRawY()>dp(35))close(true);return true;}return true;}};
+  View.OnTouchListener up=new View.OnTouchListener(){float sy;public boolean onTouch(View w,MotionEvent e){if(e.getActionMasked()==MotionEvent.ACTION_DOWN){sy=e.getRawY();return true;}if(e.getActionMasked()==MotionEvent.ACTION_MOVE){if(sy-e.getRawY()>dp(8))setReveal(1-(sy-e.getRawY())/Math.max(1,panel.getHeight()));return true;}if(e.getActionMasked()==MotionEvent.ACTION_UP){if(sy-e.getRawY()>dp(80))close(true);else animateReveal(1,false);return true;}if(e.getActionMasked()==MotionEvent.ACTION_CANCEL)animateReveal(1,false);return true;}};
   header.setOnTouchListener(up);grip.setOnTouchListener(up);clock.setOnTouchListener(up);date.setOnTouchListener(up);heading.setOnTouchListener(up);
   try{quick=new ControlPanel(this);v.addView(quick,new LinearLayout.LayoutParams(-1,-2));quick.update(locked());}catch(RuntimeException e){quick=null;android.util.Log.w("PulseStack","Controls unavailable",e);}
   try{media=new MediaPanel(this);v.addView(media,new LinearLayout.LayoutParams(-1,-2));}catch(RuntimeException e){media=null;android.util.Log.w("PulseStack","Media panel unavailable",e);}try{if(p().getBoolean("brightness",true)&&Settings.System.canWrite(this))addBrightness(v);}catch(RuntimeException e){android.util.Log.w("PulseStack","Brightness unavailable",e);}
   scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(false);list=Prefs.vertical(this);scroll.addView(list);v.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
   TextView footer=action("⌃   Close shade",()->close(true));footer.setContentDescription("Close shade");footer.setTextSize(16);footer.setOnTouchListener(new View.OnTouchListener(){float sy;public boolean onTouch(View w,MotionEvent e){if(e.getActionMasked()==MotionEvent.ACTION_DOWN){sy=e.getRawY();return true;}if(e.getActionMasked()==MotionEvent.ACTION_UP){if(Math.abs(sy-e.getRawY())<dp(15)||sy-e.getRawY()>dp(25))close(true);return true;}return true;}});v.addView(footer,new LinearLayout.LayoutParams(-1,dp(54)));
-  panel=v;setContentView(v);
+  panel=v;shadeRoot=new FrameLayout(this);glassScene=SharedGlass.scene(this);glassWall=new SharedGlass.Wallpaper(this,glassScene);shadeRoot.addView(glassWall,new FrameLayout.LayoutParams(-1,-1));shadeRoot.addView(v,new FrameLayout.LayoutParams(-1,-1));setContentView(shadeRoot);scroll.setOnScrollChangeListener((view,x,y,ox,oy)->SharedGlass.refresh(list));if(quick!=null)SharedGlass.attach(this,quick,Prefs.radius(this));if(media!=null)SharedGlass.attach(this,media,Prefs.radius(this));
   v.setOnApplyWindowInsetsListener((w,ins)->{android.graphics.Insets a=ins.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());w.setPadding(dp(14)+a.left,dp(10)+a.top,dp(14)+a.right,dp(8)+a.bottom);return ins;});v.requestApplyInsets();
-  v.setAlpha(1);v.setTranslationY(0);summary.setText("Loading notifications…");
+  summary.setText("Loading notifications…");float start=getIntent().getFloatExtra("reveal",0f);start=Math.max(0,Math.min(.95f,start));if(locked())start=1;final float initial=start;v.post(()->{if(!closing){setReveal(initial);animateReveal(1,false);}});
  }
  void addBrightness(LinearLayout v){
   SeekBar b=new SeekBar(this);b.setMax(245);int value=Settings.System.getInt(getContentResolver(),Settings.System.SCREEN_BRIGHTNESS,100);b.setProgress(Math.max(0,value-10));b.setContentDescription("Brightness");b.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar s,int n,boolean user){if(user&&!locked())try{Settings.System.putInt(getContentResolver(),Settings.System.SCREEN_BRIGHTNESS_MODE,Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);Settings.System.putInt(getContentResolver(),Settings.System.SCREEN_BRIGHTNESS,n+10);}catch(Exception ignored){}}public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}});v.addView(b);
  }
- void close(boolean animate){if(closing)return;closing=true;if(!animate||panel==null){finish();return;}LinearLayout v=panel;v.animate().cancel();v.animate().translationY(-dp(180)).alpha(0).setDuration(Math.min(220,Prefs.duration(this))).setInterpolator(new android.view.animation.PathInterpolator(.4f,0f,1f,1f)).withEndAction(()->finish()).start();h.postDelayed(()->finish(),350);}
+ void setReveal(float f){reveal=Math.max(0,Math.min(1,f));if(panel==null||glassWall==null)return;glassWall.setAlpha(reveal*reveal);panel.setTranslationY(-(1-reveal)*Math.max(dp(260),panel.getHeight()));panel.setAlpha(Math.min(1,reveal*2.5f));SharedGlass.refresh(panel);}
+ void animateReveal(float to,boolean finish){if(shadeMotion!=null){shadeMotion.removeAllListeners();shadeMotion.cancel();}shadeMotion=android.animation.ValueAnimator.ofFloat(reveal,to);shadeMotion.setDuration(Prefs.p(this).getBoolean("shared_reduce",false)?0:Math.max(120,Math.min(340,Prefs.duration(this))));shadeMotion.setInterpolator(new PathInterpolator(.18f,.85f,.27f,1));shadeMotion.addUpdateListener(a->setReveal((float)a.getAnimatedValue()));if(finish)shadeMotion.addListener(new android.animation.AnimatorListenerAdapter(){public void onAnimationEnd(android.animation.Animator a){finish();overridePendingTransition(0,0);}});shadeMotion.start();}
+ void close(boolean animate){if(closing)return;closing=true;if(!animate||panel==null||locked()){finish();return;}animateReveal(0,true);}
  String name(String pkg){try{return getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(pkg,0)).toString();}catch(Exception e){return pkg;}}
  Drawable icon(String pkg){try{return getPackageManager().getApplicationIcon(pkg);}catch(Exception e){return getDrawable(com.pulsestack.app.R.drawable.ic_stack);}}
  String age(long time){long m=Math.max(0,(System.currentTimeMillis()-time)/60000);return m<1?"now":m<60?m+"m":m<1440?(m/60)+"h":(m/1440)+"d";}
@@ -104,7 +106,7 @@ public class OpenShade extends Activity {
    String key=e.getKey();ArrayList<StatusBarNotification> ns=e.getValue();
    if(ns.size()==1){list.addView(card(ns.get(0),true),margin());continue;}
    boolean open=expanded.contains(key);LinearLayout stack=Prefs.vertical(this);
-   LinearLayout head=new LinearLayout(this);head.setGravity(Gravity.CENTER_VERTICAL);head.setPadding(dp(12),dp(10),dp(10),dp(10));head.setBackground(Prefs.rounded(Prefs.card(this),Prefs.radius(this)));
+   LinearLayout head=new LinearLayout(this);head.setGravity(Gravity.CENTER_VERTICAL);head.setPadding(dp(12),dp(10),dp(10),dp(10));head.setBackground(Prefs.rounded(Prefs.card(this),Prefs.radius(this)));SharedGlass.attach(this,head,Prefs.radius(this));
    ImageView im=new ImageView(this);im.setImageDrawable(icon(ns.get(0).getPackageName()));head.addView(im,new LinearLayout.LayoutParams(dp(38),dp(38)));
    LinearLayout text=Prefs.vertical(this);text.setPadding(dp(10),0,0,0);text.addView(bold(name(ns.get(0).getPackageName()),16));text.addView(Prefs.text(this,ns.size()+" notifications",13,Prefs.secondary(this)));head.addView(text,new LinearLayout.LayoutParams(0,-2,1));
    TextView arrow=Prefs.text(this,open?"⌃":"⌄",21,Prefs.accent(this));head.addView(arrow);stack.addView(head,new LinearLayout.LayoutParams(-1,-2));
@@ -119,7 +121,7 @@ public class OpenShade extends Activity {
  }
  LinearLayout.LayoutParams margin(){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(9);return lp;}
  View card(StatusBarNotification n,boolean appHeading){
-  LinearLayout v=Prefs.vertical(this);v.setPadding(dp(13),dp(11),dp(13),dp(11));v.setBackground(Prefs.rounded(Prefs.card(this),Prefs.radius(this)));
+  LinearLayout v=Prefs.vertical(this);v.setPadding(dp(13),dp(11),dp(13),dp(11));v.setBackground(Prefs.rounded(Prefs.card(this),Prefs.radius(this)));SharedGlass.attach(this,v,Prefs.radius(this));
   LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);v.addView(top);
   ImageView im=new ImageView(this);im.setImageDrawable(icon(n.getPackageName()));top.addView(im,new LinearLayout.LayoutParams(dp(27),dp(27)));
   TextView app=bold(name(n.getPackageName()),14);app.setPadding(dp(7),0,dp(4),0);app.setSingleLine(true);app.setEllipsize(android.text.TextUtils.TruncateAt.END);top.addView(app,new LinearLayout.LayoutParams(0,-2,1));top.addView(Prefs.text(this,age(n.getPostTime()),12,Prefs.secondary(this)));
