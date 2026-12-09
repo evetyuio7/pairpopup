@@ -1,8 +1,7 @@
-name: Build Android APK
+name: Build HandleHunt
 on:
-  workflow_dispatch:
   push:
-    branches: [main, master]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -10,37 +9,38 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Unzip PairPulse source
-        run: |
-          unzip -o PairPulse-source.zip
-          mv PairPulse/* .
-          base64 -d PulseOS-V2-delta.b64 > /tmp/pulse-v2.tar.xz
-          echo 'b378e4a4b67da263140d8e7205be0a4b8508aa09090954752bc6c6eb937a7140  /tmp/pulse-v2.tar.xz' | sha256sum -c -
-          tar -xJf /tmp/pulse-v2.tar.xz
-          test -f app/src/main/java/com/pairpulse/app/Dashboard.java
-          python3 apply-v3.py
-          python3 apply-v4.py
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - name: Ensure Android SDK packages are installed
-        shell: bash
-        run: |
-          set -euo pipefail
-          sdk_root="${ANDROID_HOME:?ANDROID_HOME is not set}"
-          if [[ ! -f "$sdk_root/platforms/android-35/android.jar" || ! -x "$sdk_root/build-tools/35.0.0/aapt2" ]]; then
-            yes | "$sdk_root/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk_root" --licenses > /dev/null
-            "$sdk_root/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk_root" "platforms;android-35" "build-tools;35.0.0"
-          fi
-          test -f "$sdk_root/platforms/android-35/android.jar"
-          test -x "$sdk_root/build-tools/35.0.0/aapt2"
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-      - run: gradle :app:assembleDebug --stacktrace
+      - name: Android SDK
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Validate catalog
+        run: |
+          python3 - <<'PY'
+          import json, urllib.parse
+          a=json.load(open('app/src/main/assets/sites.json'))
+          assert len(a)>=100
+          assert len({s['name'] for s in a})==len(a)
+          for s in a:
+              assert s['url'].count('{username}')==1
+              u=urllib.parse.urlparse(s['url'])
+              assert u.scheme=='https' and '{username}' not in u.netloc
+              assert s['check'] in ('status_code','message')
+              assert s['check']!='message' or s['errorMsg']
+          print(len(a),'site definitions validated')
+          PY
+      - name: Build and unit tests
+        run: ./gradlew assembleDebug testDebugUnitTest --no-daemon --stacktrace
       - uses: actions/upload-artifact@v4
         with:
-          name: PairPulse-APK
+          name: HandleHunt-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: HandleHunt-test-results
+          path: app/build/test-results/testDebugUnitTest/
+          if-no-files-found: ignore
