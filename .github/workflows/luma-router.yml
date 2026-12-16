@@ -1,0 +1,84 @@
+name: Luma Router APK
+on:
+  push:
+    branches: [luma-router]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: luma-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: Luma
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Prepare Android SDK
+        run: |
+          if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36"
+          fi
+      - name: Optional stable test signer
+        env:
+          KEY: ${{ secrets.LUMA_DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [[ -n "$KEY" ]]; then
+            mkdir -p ~/.android
+            umask 077
+            printf '%s' "$KEY" | base64 -d > ~/.android/debug.keystore
+          fi
+      - name: Verify project and tests
+        run: gradle :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --console=plain
+      - name: Verify launcher and package
+        if: hashFiles('Luma/app/src/main/java/dev/luma/router/MainActivity.kt') != ''
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk Luma.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs Luma.apk > signing-certificate.txt
+          sha256sum Luma.apk > SHA256SUMS
+          gradle wrapper --gradle-version 8.13
+          zip -qr Luma-source.zip gradle gradlew gradlew.bat *.kts gradle.properties app/src app/*.kts app/*.pro app/schemas README.md
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('Luma/Luma.apk') != ''
+        with:
+          name: Luma-APK
+          path: |
+            Luma/Luma.apk
+            Luma/signing-certificate.txt
+            Luma/SHA256SUMS
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('Luma/Luma-source.zip') != ''
+        with:
+          name: Luma-source
+          path: Luma/Luma-source.zip
+          if-no-files-found: error
+      - name: Allow Android emulator acceleration
+        if: hashFiles('Luma/app/src/androidTest/**/*.kt') != ''
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        if: hashFiles('Luma/app/src/androidTest/**/*.kt') != ''
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: cd Luma && gradle :app:connectedDebugAndroidTest --console=plain
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Luma-tests
+          path: Luma/app/build/reports/
