@@ -286,7 +286,7 @@ class Motion(private val rng: Random = Random.Default) {
             else if (shaken < 2.58f) sin(43f * (shaken - 2.12f)) * 14f else 0f
         val squeeze = if (tapped in .053f.. .186f) .21f else 0f
         val blink = lids(sleepy)
-        val openness = p.lids * blink * (1f - max(pet, max(yawn, sigh)) .coerceIn(0f, 1f))
+        val openness = p.lids * blink * (1f - max(pet, max(yawn, sigh)).coerceIn(0f, 1f))
         left.target = if (t < winkUntil && tapped > .39f) 0f else openness
         right.target = openness
         eyeSize.target = p.size

@@ -72,7 +72,10 @@ private class Discovery(c: Context, private val code: String, private val bridge
                 nsd?.resolveService(info, object : NsdManager.ResolveListener {
                     override fun onResolveFailed(info: NsdServiceInfo, error: Int) { failed = true }
                     override fun onServiceResolved(info: NsdServiceInfo) {
-                        if (info.port == Transport.PORT) peer = info.host
+                        if (info.port != Transport.PORT) return
+                        peer = if (android.os.Build.VERSION.SDK_INT >= 34)
+                            info.hostAddresses.firstOrNull { it is Inet4Address } else info.host
+                        if (peer !is Inet4Address) failed = true
                     }
                 })
             }.onFailure { failed = true }
@@ -129,7 +132,7 @@ class WifiLink(private val app: Milo) {
         lastLan = null
         lastOk = 0L
     }
-    private fun valid() = !stopped && app.code == code && app.mode == (if (bridge) BRIDGE else TOY)
+    private fun valid() = !stopped && app.enabled && app.code == code && app.mode == (if (bridge) BRIDGE else TOY)
     private fun status(s: String) { if (valid()) app.status = s }
     private fun success() {
         if (!valid()) return
@@ -178,15 +181,11 @@ class WifiLink(private val app: Milo) {
                     socket = s
                     Transport.serve(s, code) { payload ->
                         check(valid())
-                        val incoming = unpack(payload)
-                        val request = incoming.first()
-                        require(request.type == USER || request.type == PING)
-                        incoming.getOrNull(1)?.let { require(it.type == ACK); app.mail.sent(it.id) }
-                        if (request.type == USER && app.mail.receive(request)) {
+                        val response = app.mail.bridgeExchange(payload) { request ->
                             app.main.post { if (valid()) app.fromToy(request) }
                         }
                         success()
-                        packet(request.ack(), app.mail.oldest("out"))
+                        response
                     }
                 }
             } else {
@@ -201,15 +200,8 @@ class WifiLink(private val app: Milo) {
                     Transport.client(s, code, packet(request, ack))
                 }
                 if (!valid()) return
-                val messages = unpack(bytes)
-                val response = messages.first()
-                require(response.type == ACK && response.id == request.id)
-                if (request.type == USER) app.mail.sent(request.id)
-                ack = null
-                messages.getOrNull(1)?.let {
-                    require(it.type == REPLY)
-                    if (app.mail.receive(it)) app.main.post { if (valid()) app.newSpeech() }
-                    ack = it.ack()
+                ack = app.mail.toyExchange(request, bytes) {
+                    app.main.post { if (valid()) app.newSpeech() }
                 }
                 success()
                 delay = if (ack != null || request.type == USER) 55L else 1650L

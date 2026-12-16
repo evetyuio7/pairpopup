@@ -68,7 +68,7 @@ fun unpack(bytes: ByteArray): List<Message> {
 }
 
 /** Outbound messages survive restarts. Incoming IDs remain after speech is acknowledged. */
-class Mail(context: Context) : SQLiteOpenHelper(context, "mail.db", null, 1) {
+class Mail(context: Context, name: String = "mail.db") : SQLiteOpenHelper(context, name, null, 1) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE mail(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE, type TEXT, body TEXT, ts INTEGER, lane TEXT)")
         db.execSQL("CREATE INDEX pending ON mail(lane,seq)")
@@ -137,4 +137,26 @@ class Mail(context: Context) : SQLiteOpenHelper(context, "mail.db", null, 1) {
         writableDatabase.delete("mail", null, null)
         writableDatabase.delete("stamp", null, null)
     }
+}
+
+/** Store the item before returning an ACK. A lost response can safely be requested again. */
+fun Mail.bridgeExchange(payload: ByteArray, deliver: (Message) -> Unit): ByteArray {
+    val incoming = unpack(payload)
+    val request = incoming.first()
+    require(request.type == USER || request.type == PING)
+    incoming.getOrNull(1)?.let { require(it.type == ACK); sent(it.id) }
+    if (request.type == USER && receive(request)) deliver(request)
+    return packet(request.ack(), oldest("out"))
+}
+
+fun Mail.toyExchange(request: Message, bytes: ByteArray, deliver: () -> Unit): Message? {
+    val messages = unpack(bytes)
+    val response = messages.first()
+    require(response.type == ACK && response.id == request.id)
+    val next = messages.getOrNull(1)
+    require(next == null || next.type == REPLY)
+    if (request.type == USER) sent(request.id)
+    if (next == null) return null
+    if (receive(next)) deliver()
+    return next.ack()
 }

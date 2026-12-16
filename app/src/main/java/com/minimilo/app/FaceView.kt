@@ -20,6 +20,7 @@ class FaceView(context: Context, val a: Motion) : View(context), Choreographer.F
     private val clock = Choreographer.getInstance()
     private var running = false
     private var previous = 0L
+    private var nextFrame = 0L
     private var scale = 1f
     private var cx = 0f
     private var cy = 0f
@@ -97,6 +98,7 @@ class FaceView(context: Context, val a: Motion) : View(context), Choreographer.F
         if (running) return
         running = true
         previous = 0
+        nextFrame = 0
         clock.postFrameCallback(this)
     }
     fun pause() {
@@ -107,7 +109,11 @@ class FaceView(context: Context, val a: Motion) : View(context), Choreographer.F
     override fun doFrame(frameTimeNanos: Long) {
         if (!running) return
         val elapsed = frameTimeNanos - previous
-        if (previous == 0L || elapsed > 14_000_000L) {
+        if (frameTimeNanos + 750_000L >= nextFrame) {
+            // Carry fractional refresh intervals on 90/120/144 Hz panels without catch-up bursts.
+            if (nextFrame == 0L || elapsed > 45_000_000L) nextFrame = frameTimeNanos
+            nextFrame += 16_666_667L
+            if (nextFrame < frameTimeNanos) nextFrame = frameTimeNanos + 16_666_667L
             a.advance(if (previous == 0L) .016f else elapsed * 1e-9f)
             previous = frameTimeNanos
             invalidate()

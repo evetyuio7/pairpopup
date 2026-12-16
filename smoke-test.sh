@@ -5,10 +5,9 @@ adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 adb install -r MiniMilo.apk
 adb install -r checks.apk
-adb logcat -c
 mkdir -p screenshots
 trap 'adb logcat -b crash -d' EXIT
-adb shell am instrument -w com.minimilo.app.test/com.minimilo.app.MiloChecks | tee /tmp/checks.log
+timeout 120 adb shell am instrument -w com.minimilo.app.test/com.minimilo.app.MiloChecks | tee /tmp/checks.log
 grep -q 'MINI_MILO_PASS' /tmp/checks.log
 adb exec-out run-as com.minimilo.app cat files/toy.png > screenshots/toy.png
 adb shell am start -W -n com.minimilo.app/.MainActivity

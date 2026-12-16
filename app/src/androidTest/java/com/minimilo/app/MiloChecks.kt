@@ -19,9 +19,15 @@ class MiloChecks : Instrumentation() {
             val app = targetContext.applicationContext as Milo
             check(app.mode.isEmpty()) { "Use a fresh test installation" }
             protocol(app)
+            sendStatus(1, Bundle().apply { putString("check", "protocol(app) passed") })
+            delivery(app)
+            sendStatus(1, Bundle().apply { putString("check", "delivery(app) passed") })
             link()
+            sendStatus(1, Bundle().apply { putString("check", "link() passed") })
             animation()
+            sendStatus(1, Bundle().apply { putString("check", "animation() passed") })
             screens(app)
+            sendStatus(1, Bundle().apply { putString("check", "screens(app) passed") })
             log.putString("result", "MINI_MILO_PASS")
             finish(Activity.RESULT_OK, log)
         } catch (error: Throwable) {
@@ -67,6 +73,37 @@ class MiloChecks : Instrumentation() {
         check(correct.mapIndexed { i, step -> seq.accept(step, i * 300L) }.count { it } == 1)
         check(correct.mapIndexed { i, step -> seq.accept(step, i * 1000L) }.none { it })
         check(listOf(1, 2, 4, 3, 5, 5, 5).none { seq.accept(it, 20000) })
+    }
+    private fun delivery(app: Milo) {
+        val bridge = Mail(app, "test-bridge.db")
+        val toy = Mail(app, "test-toy.db")
+        bridge.clear()
+        toy.clear()
+        toy.send("A question")
+        bridge.queue("First reply", false)
+        bridge.queue("Second reply", false)
+        var received = 0
+        var spoken = 0
+        val first = toy.oldest("out")!!
+        val question = packet(first, null)
+        // Drop the first response, then retry the same request.
+        bridge.bridgeExchange(question) { received++ }
+        val retry = bridge.bridgeExchange(question) { received++ }
+        val ack = toy.toyExchange(first, retry) { spoken++ }
+        check(received == 1 && spoken == 1 && toy.count() == 0 && bridge.count() == 2)
+        check(ack != null)
+        // A process restart before the next poll loses the in-memory ACK only.
+        toy.close()
+        val ping = Message(PING)
+        val replay = bridge.bridgeExchange(packet(ping, null)) { error("Unexpected user text") }
+        check(toy.toyExchange(ping, replay) { spoken++ }?.id == ack.id && spoken == 1)
+        val reply = bridge.bridgeExchange(packet(ping, ack)) { error("Unexpected user text") }
+        val ack2 = toy.toyExchange(ping, reply) { spoken++ }
+        check(toy.list("speech", 2, false).map { it.text } == listOf("First reply", "Second reply"))
+        bridge.bridgeExchange(packet(ping, ack2)) { error("Unexpected user text") }
+        check(bridge.count() == 0 && spoken == 2)
+        bridge.close()
+        toy.close()
     }
     private fun link() {
         val code = Transport.code()
