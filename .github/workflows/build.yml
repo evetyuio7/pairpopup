@@ -50,8 +50,10 @@ jobs:
         include:
           - api: 26
             image: google_apis
+            renderer: swiftshader
           - api: 34
             image: default
+            renderer: lavapipe
     steps:
       - uses: actions/checkout@v4
         with:
@@ -73,7 +75,7 @@ jobs:
           arch: x86_64
           target: ${{ matrix.image }}
           emulator-boot-timeout: 300
-          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader -camera-back none -feature -Vulkan
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu ${{ matrix.renderer }} -camera-back none -feature -Vulkan
           disable-animations: true
           script: bash smoke-test.sh
       - uses: actions/upload-artifact@v4
