@@ -47,7 +47,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [26, 34]
+        include:
+          - api: 26
+            image: google_apis
+          - api: 34
+            image: default
     steps:
       - uses: actions/checkout@v4
         with:
@@ -67,7 +71,9 @@ jobs:
         with:
           api-level: ${{ matrix.api }}
           arch: x86_64
-          target: google_apis
+          target: ${{ matrix.image }}
+          emulator-boot-timeout: 300
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader -camera-back none -feature -Vulkan
           disable-animations: true
           script: bash smoke-test.sh
       - uses: actions/upload-artifact@v4

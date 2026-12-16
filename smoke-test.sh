@@ -1,19 +1,30 @@
 #!/usr/bin/env bash
 set -euo pipefail
-adb wait-for-device
-adb shell input keyevent KEYCODE_WAKEUP
-adb shell wm dismiss-keyguard
-adb install -r MiniMilo.apk
-adb install -r checks.apk
+device() {
+  timeout --kill-after=5s 40s adb -s emulator-5554 "$@"
+}
+diagnose() {
+  timeout 8s adb devices -l || true
+  timeout 8s adb -s emulator-5554 logcat -b crash -d || true
+}
+trap diagnose EXIT
+device wait-for-device
+device shell input keyevent KEYCODE_WAKEUP
+device shell wm dismiss-keyguard
+device install -r MiniMilo.apk
+device install -r checks.apk
 mkdir -p screenshots
-trap 'adb logcat -b crash -d' EXIT
-timeout 120 adb shell am instrument -w com.minimilo.app.test/com.minimilo.app.MiloChecks | tee /tmp/checks.log
+echo 'Running Mini Milo device checks'
+timeout --kill-after=5s 120s adb -s emulator-5554 shell am instrument -w com.minimilo.app.test/com.minimilo.app.MiloChecks | tee /tmp/checks.log
 grep -q 'MINI_MILO_PASS' /tmp/checks.log
-adb exec-out run-as com.minimilo.app cat files/toy.png > screenshots/toy.png
-adb shell am start -W -n com.minimilo.app/.MainActivity
+echo 'Saving test face'
+device exec-out run-as com.minimilo.app cat files/toy.png > screenshots/toy.png
+test -s screenshots/toy.png
+echo 'Checking fresh launch'
+device shell am start -W -n com.minimilo.app/.MainActivity
 sleep 2
-adb shell uiautomator dump /sdcard/modes.xml
-adb shell cat /sdcard/modes.xml | grep -F 'Toy mode'
-adb exec-out screencap -p > screenshots/choose.png
-adb shell dumpsys activity activities | grep -F 'com.minimilo.app/.MainActivity'
-if adb logcat -b crash -d | grep -F 'com.minimilo.app'; then exit 1; fi
+device shell uiautomator dump /sdcard/modes.xml
+device shell cat /sdcard/modes.xml | grep -F 'Toy mode'
+device shell dumpsys activity activities | grep -F 'com.minimilo.app/.MainActivity'
+device logcat -b crash -d > /tmp/crash.log
+if grep -F 'com.minimilo.app' /tmp/crash.log; then exit 1; fi
