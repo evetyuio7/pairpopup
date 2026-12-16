@@ -11,9 +11,9 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.channels.Channel
 
 data class Snapshot(val slots:List<Slot>,val links:List<Link>,val models:List<Model>,val prefs:Options) {
-    val all=Catalog.routes(links,models,prefs)
-    val routes=usable(all,prefs)
-    val main=routes.firstOrNull { it.id==prefs["main"] } ?: routes.firstOrNull()
+    val all:List<Route> = Catalog.routes(links,models,prefs)
+    val routes:List<Route> = dev.luma.router.data.usable(this.all,prefs)
+    val main:Route? = routes.firstOrNull { it.id==prefs["main"] } ?: routes.firstOrNull()
 }
 @OptIn(ExperimentalCoroutinesApi::class)
 class RouterViewModel(app:Application):AndroidViewModel(app) {

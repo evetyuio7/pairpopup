@@ -46,12 +46,13 @@ class SendQueue(private val repo:Repository) {
     }
     suspend fun enqueue(id:Long,text:String,again:Msg?=null,strong:Boolean=false) {
         val cleaned=repo.vault.redact(text)
+        val simulation=repo.prefs.state.first().flag("simOnly")
         repo.db.withTransaction {
             val c=dao.chat(id) ?: return@withTransaction
-            if(dao.pending().any { it.chat==id }) throw Rejected("A request is already queued here. Your draft is saved.")
+            if(dao.hasPending(id)) throw Rejected("A request is already queued here. Your draft is saved.")
             val prompt=if(strong) "Respect all pinned facts exactly. Correct any contradictions.\n$cleaned" else cleaned
             dao.add(Msg(chat=id,user=true,text=prompt,state="queued",image=again?.image ?: c.attachment,
-                pin=c.pin,packet=c.packet,task=c.task))
+                pin=c.pin,packet=c.packet,task=c.task,simulated=simulation))
             dao.update(c.copy(title=if(c.title=="New chat") cleaned.trim().take(44).ifBlank { "Image" } else c.title,
                 draft=if(again==null) "" else c.draft,attachment=if(again==null) "" else c.attachment,
                 pin="",packet="",updated=System.currentTimeMillis(),position=0))
@@ -69,6 +70,11 @@ class SendQueue(private val repo:Repository) {
     private suspend fun handle(m:Msg) {
         val c=dao.chat(m.chat) ?: return
         val p=repo.prefs.state.first()
+        if(m.simulated!=p.flag("simOnly")) {
+            val note=if(m.simulated) "Switch to Simulator only to resume." else "Exit the simulator to resume."
+            if(note!=m.note) dao.update(m.copy(note=note))
+            return
+        }
         val models=dao.catalog()
         val tried=mutableSetOf<String>()
         val missed=mutableListOf<String>()
@@ -81,6 +87,7 @@ class SendQueue(private val repo:Repository) {
         var original=""
         while(true) {
             currentCoroutineContext().ensureActive()
+            if(dao.message(m.id)?.state!="queued") return
             val now=System.currentTimeMillis()
             val routes=usable(Catalog.routes(dao.connections(),models,p),p).map {
                 if(it.connection in tried || (it.provider=="lan" && !repo.online.value)) it.copy(connected=false) else it
@@ -105,7 +112,7 @@ class SendQueue(private val repo:Repository) {
             var packet=m.packet.ifBlank { decision.handoff.orEmpty() }
             var source=if(m.packet.isNotEmpty()) "Edited" else "Local extract"
             val prev=previous
-            if(prev!=null && decision.handoff!=null && m.packet.isBlank() && prev.route.startsWith("1:device/").or(prev.route.startsWith("2:device/")) && partial.isEmpty()) {
+            if(prev!=null && decision.handoff!=null && m.packet.isBlank() && prev.route.substringBefore('/').endsWith(":device") && !route.connection.endsWith(":device") && partial.isEmpty()) {
                 val old=dao.link(prev.route.substringBefore('/'))
                 val oldModel=models.find { it.id==prev.route.substringAfter('/') && it.enabled }
                 if(old!=null && oldModel!=null && old.used<old.cap && old.blocked<=now && p.flag("summarize")) {
@@ -115,7 +122,7 @@ class SendQueue(private val repo:Repository) {
                         if(!summary.isNullOrBlank()) {
                             packet=preview(c,m.id,summary)
                             source="On-device summary"
-                            record(old,route.id,p,prompt,summary,null,null,0,"",null)
+                            record(old,prev.route,p,prompt,summary,null,null,0,"",null)
                         }
                     } catch(e:CancellationException) { throw e } catch(_:Exception) { /* Local extract already built. */ }
                 }
@@ -216,7 +223,7 @@ class SendQueue(private val repo:Repository) {
             }
         }
         if(p.flag("notify")) {
-            if(id==p["main"] && link.used*100L<link.cap.toLong()*link.threshold && next.used*100L>=link.cap.toLong()*link.threshold)
+            if((id==p["main"] || (p["main"].isEmpty() && id==usable(Catalog.routes(dao.connections(),dao.catalog(),p),p).firstOrNull()?.id)) && link.used*100L<link.cap.toLong()*link.threshold && next.used*100L>=link.cap.toLong()*link.threshold)
                 repo.alert("Main AI reached its threshold","Review available routes in Dashboard.",12)
             val all=usable(Catalog.routes(dao.connections(),dao.catalog(),p),p)
             if(all.isNotEmpty() && all.all { it.near }) repo.alert("All active routes are near their switch points","Check your local budgets.",13)

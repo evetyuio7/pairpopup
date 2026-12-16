@@ -34,7 +34,7 @@ data class Msg(@PrimaryKey(autoGenerate=true) val id: Long = 0, val chat: Long, 
     val text: String, val time: Long = System.currentTimeMillis(), val route: String = "",
     val label: String = "", val state: String = "done", val image: String = "",
     val note: String = "", val pin: String = "", val packet: String = "", val task: String = "",
-    val replyTo: Long = 0, val warning: Boolean = false)
+    val replyTo: Long = 0, val simulated: Boolean = false, val warning: Boolean = false)
 @Entity data class Packet(@PrimaryKey val message: Long, val chat: Long, val body: String, val source: String)
 @Entity data class Trace(@PrimaryKey val message: Long, val chat: Long, val first: String, val details: String,
     val divider: String = "", val time: Long = System.currentTimeMillis())
@@ -79,7 +79,8 @@ data class Msg(@PrimaryKey(autoGenerate=true) val id: Long = 0, val chat: Long, 
     suspend fun recent(id: Long,beforeId: Long): List<Msg>
     @Query("SELECT text FROM Msg WHERE chat=:id AND user=1 ORDER BY id LIMIT 1") suspend fun goal(id: Long): String?
     @Query("SELECT * FROM Msg WHERE id=:id") suspend fun message(id:Long): Msg?
-    @Query("SELECT * FROM Msg WHERE state='queued' ORDER BY id LIMIT 32") suspend fun pending(): List<Msg>
+    @Query("SELECT EXISTS(SELECT 1 FROM Msg WHERE state='queued' AND chat=:id)") suspend fun hasPending(id:Long):Boolean
+    @Query("SELECT * FROM Msg WHERE state='queued' ORDER BY id") suspend fun pending(): List<Msg>
     @Query("SELECT * FROM Msg WHERE state='queued' AND chat=:id ORDER BY id LIMIT 1") fun waiting(id:Long):Flow<Msg?>
     @Query("UPDATE Msg SET state='partial',note='Interrupted. Continue from this checkpoint.' WHERE state='stream'")
     suspend fun recover()

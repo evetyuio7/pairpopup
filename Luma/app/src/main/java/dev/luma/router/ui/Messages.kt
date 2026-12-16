@@ -21,7 +21,7 @@ import dev.luma.router.data.*
 import kotlinx.coroutines.*
 
 fun Context.copyText(text:String) {
-    getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Luma",text))
+    getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Luma",text))
 }
 private val inline=Regex("""\*\*(.+?)\*\*|`([^`]+)`|\[([^]]+)]\((https?://[^)]+)\)|(https?://[^\s]+)""")
 private val syntax=Regex("""("[^"]*"|'[^']*')|(//[^\n]*|#[^\n]*)|\b(class|fun|val|var|let|const|import|return|in|def|if|else|for|while|int|public|private|true|false|null|function|async|await|\d+)\b""")

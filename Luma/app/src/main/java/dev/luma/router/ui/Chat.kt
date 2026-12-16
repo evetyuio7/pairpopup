@@ -48,7 +48,7 @@ import kotlinx.coroutines.flow.*
     }
     fun change(value:String) {
         text=value
-        vm.run { vm.store.draft(c.id,value) }
+        vm.run { vm.store.draft(c.id,vm.r.vault.redact(value)) }
     }
     val voice=rememberLauncherForActivityResult(StartActivityForResult()) { result ->
         result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { change((text+" "+it).trimStart()) }
