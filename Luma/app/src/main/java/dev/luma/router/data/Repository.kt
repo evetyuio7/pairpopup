@@ -111,7 +111,7 @@ class Repository(val ctx:Context) {
         manager.createNotificationChannel(NotificationChannel("usage","Routing alerts",NotificationManager.IMPORTANCE_DEFAULT))
         val intent=PendingIntent.getActivity(ctx,0,Intent().setClassName(ctx,"dev.luma.router.MainActivity"),PendingIntent.FLAG_IMMUTABLE)
         val item=NotificationCompat.Builder(ctx,"usage").setContentTitle(title).setContentText(body)
-            .setSmallIcon(R.drawable.mark).setContentIntent(intent).setAutoCancel(true).build()
+            .setSmallIcon(dev.luma.router.R.drawable.mark).setContentIntent(intent).setAutoCancel(true).build()
         runCatching { manager.notify(id,item) }
     }
     suspend fun refresh() {
