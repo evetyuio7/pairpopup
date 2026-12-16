@@ -8,7 +8,7 @@ credentials = "1.5.0"
 android = { id="com.android.application", version="8.13.2" }
 kotlin = { id="org.jetbrains.kotlin.android", version.ref="kotlin" }
 compose = { id="org.jetbrains.kotlin.plugin.compose", version.ref="kotlin" }
-ksp = { id="com.google.devtools.ksp", version="2.3.4" }
+ksp = { id="com.google.devtools.ksp", version="2.3.9" }
 
 [libraries]
 bom = { module="androidx.compose:compose-bom", version="2025.10.01" }
