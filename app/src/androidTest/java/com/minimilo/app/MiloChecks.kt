@@ -3,6 +3,8 @@ package com.minimilo.app
 import android.app.*
 import android.content.*
 import android.os.*
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.view.*
 import android.widget.TextView
 import java.net.*
@@ -159,42 +161,78 @@ class MiloChecks : Instrumentation() {
         if (v is ViewGroup) for (i in 0 until v.childCount) find(v.getChildAt(i), label)?.let { return it }
         return null
     }
+    private fun stage(label: String) {
+        sendStatus(1, Bundle().apply { putString("check", label) })
+    }
+    private fun <T> ui(read: () -> T): T {
+        val task = FutureTask<T> { read() }
+        runOnMainSync(task)
+        return task.get()
+    }
+    private fun awaitScreen(app: Milo, old: MainActivity? = null): MainActivity {
+        val deadline = SystemClock.elapsedRealtime() + 10_000
+        while (SystemClock.elapsedRealtime() < deadline) {
+            val next = ui {
+                app.screen?.takeIf { it !== old && !it.isFinishing && it.window.decorView.isLaidOut }
+            }
+            if (next != null) return next
+            SystemClock.sleep(50)
+        }
+        error("Timed out waiting for a resumed Mini Milo screen")
+    }
     private fun screens(app: Milo) {
-        fun launch() = startActivitySync(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
-        val a = launch()
-        waitForIdleSync()
-        runOnMainSync {
+        stage("Launching the role picker")
+        app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val a = awaitScreen(app)
+        stage("Selecting Toy")
+        ui {
             var view = find(a.window.decorView, "Toy mode")!!
             while (!view.isClickable) view = view.parent as View
-            view.performClick()
+            check(view.performClick())
             check(app.mode == TOY && find(a.window.decorView, "Find your Bridge") != null)
             a.onBackPressed()
         }
         SystemClock.sleep(1000)
-        uiAutomation.takeScreenshot()?.let { bmp ->
-            app.openFileOutput("toy.png", 0).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
-            bmp.recycle()
+        stage("Drawing the live Toy view")
+        // Capture only our own Toy content, without a second system display connection.
+        val bmp = ui {
+            val root = requireNotNull(a.findViewById<ViewGroup>(android.R.id.content))
+            val face = visibleFace(root)
+            check(root.isLaidOut && root.width > 0 && root.height > 0)
+            check(face != null && face.isShown && face.a.time > 0f)
+            Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888).also {
+                root.draw(Canvas(it))
+            }
         }
-        runOnMainSync { a.finish() }
-        waitForIdleSync()
-        val again = launch()
-        waitForIdleSync()
-        runOnMainSync {
-            check(find(again.window.decorView, "Toy mode") == null)
-            again.finish()
+        try {
+            app.openFileOutput("toy.png", 0).use { check(bmp.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        } finally { bmp.recycle() }
+        stage("Recreating Toy and checking the saved role")
+        ui { a.recreate() }
+        val again = awaitScreen(app, a)
+        ui {
+            check(app.mode == TOY && find(again.window.decorView, "Toy mode") == null)
+            check(visibleFace(again.window.decorView) != null)
         }
-        waitForIdleSync()
+        stage("Starting Bridge and checking the reply queue")
         app.settings.edit().putString("role", BRIDGE).putString("code", Transport.code()).commit()
-        val bridge = launch()
-        waitForIdleSync()
-        runOnMainSync {
+        ui { again.recreate() }
+        val bridge = awaitScreen(app, again)
+        ui {
             check(find(bridge.window.decorView, "Send reply") != null)
-            find(bridge.window.decorView, "Test bridge")!!.performClick()
+            check(find(bridge.window.decorView, "Test bridge")!!.performClick())
             check(app.mail.count() == 1)
             bridge.finish()
         }
         waitForIdleSync()
         app.settings.edit().clear().commit()
         app.mail.clear()
+    }
+    private fun visibleFace(v: View): FaceView? {
+        if (v is FaceView && v.isShown) return v
+        if (v is ViewGroup) for (i in 0 until v.childCount) {
+            visibleFace(v.getChildAt(i))?.let { return it }
+        }
+        return null
     }
 }

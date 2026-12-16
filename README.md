@@ -4,7 +4,7 @@ A small animated desk companion for Android 8.0 and later. Install one APK on tw
 
 ## Install
 
-1. Open [Build Mini Milo](https://github.com/evetyuio7/pairpopup/actions?query=branch%3Amini-milo), choose a successful run, and download **MiniMilo-APK** from Artifacts while signed in. Extract the ZIP and install **MiniMilo.apk** on both phones. The other APK is for automated tests.
+1. Open [Build Mini Milo](https://github.com/evetyuio7/pairpopup/actions?query=branch%3Amini-milo), choose a successful run, and download **MiniMilo-APK** from Artifacts while signed in. Extract the ZIP and install **MiniMilo.apk** on both phones. The separate **Device-checks** artifact is only for automated tests.
 2. Put both phones on the same Wi-Fi. On the REDMAGIC, choose **Bridge mode**, allow notifications, and grant **Notification access** to Mini Milo for tagged Muse replies. Check that the detected Muse package in Settings is the one you use. Only grant this access on the phone receiving the Muse notifications.
 3. On the Arrows, choose **Toy mode**. Enter the 16 characters displayed on Bridge. Spacing and case are optional. Leave the IP blank for automatic discovery. If discovery fails, hold the face, choose **Pair or edit Bridge IP**, and enter the IPv4 address shown on Bridge. Leave the code blank to keep the saved pairing.
 4. Once both phones show **Connected**, tap **Test bridge** on the REDMAGIC. The desk phone should speak and animate. Try a manual reply and then have Muse send a notification containing `[[MILOTOYV1]] Hey, your desk is calling!`. The tag is silent.
