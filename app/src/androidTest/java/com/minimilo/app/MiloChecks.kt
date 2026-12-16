@@ -1,0 +1,163 @@
+package com.minimilo.app
+
+import android.app.*
+import android.content.*
+import android.os.*
+import android.view.*
+import android.widget.TextView
+import java.net.*
+import java.util.concurrent.FutureTask
+import kotlin.random.Random
+
+/** Runs only in the separate instrumentation APK, on a fresh emulator. */
+class MiloChecks : Instrumentation() {
+    override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); start() }
+    override fun onStart() {
+        val log = Bundle()
+        try {
+            check(targetContext.packageName == "com.minimilo.app")
+            val app = targetContext.applicationContext as Milo
+            check(app.mode.isEmpty()) { "Use a fresh test installation" }
+            protocol(app)
+            link()
+            animation()
+            screens(app)
+            log.putString("result", "MINI_MILO_PASS")
+            finish(Activity.RESULT_OK, log)
+        } catch (error: Throwable) {
+            log.putString("failure", error.stackTraceToString())
+            finish(Activity.RESULT_CANCELED, log)
+        }
+    }
+    private fun protocol(app: Milo) {
+        check(tagged("not tagged") == null && tagged("[[milotoyv1]] hi") == null)
+        check(tagged("Muse: $TAG hello $TAG") == "hello")
+        check(pieces("a".repeat(179) + "🌱" + "b".repeat(200)).joinToString("") == "a".repeat(179) + "🌱" + "b".repeat(200))
+        val n = Notification()
+        n.extras.putCharSequence(Notification.EXTRA_TEXT, "$TAG short")
+        n.extras.putCharSequence(Notification.EXTRA_BIG_TEXT, "$TAG full text")
+        check(MuseListener.extract(n, 100L).single().first == "full text")
+        n.extras.clear()
+        val entries = arrayOf("one", "two").mapIndexed { i, text ->
+            Bundle().apply { putCharSequence("text", TAG + text); putLong("time", 100L + i) }
+        }.toTypedArray()
+        n.extras.putParcelableArray(Notification.EXTRA_MESSAGES, entries)
+        check(MuseListener.extract(n, 105L).map { it.first } == listOf("one", "two"))
+        val db = app.mail
+        check(db.queue("hello", false, true, now = 1000))
+        check(!db.queue("hello", false, true, now = 30999))
+        check(db.queue("hello", false, true, now = 31000))
+        check(db.count() == 2)
+        val first = db.oldest("out")!!
+        db.sent(first.id)
+        check(db.oldest("out")!!.id != first.id)
+        db.clear()
+        val m = Message(REPLY, "hello")
+        check(db.receive(m) && !db.receive(m))
+        db.spoken(m.id)
+        check(!db.receive(m) && db.oldest("speech") == null)
+        check(db.send("one") && db.send("two"))
+        db.close()
+        check(db.oldest("out")!!.text == "one")
+        db.clear()
+        check(Brain.respond("How are you?") != null)
+        check(WifiLan.parse("127.3.2.120") != null && WifiLan.parse("256.0.0.1") == null)
+        val seq = SequenceLock()
+        val correct = listOf(1, 2, 3, 4, 5, 5, 5)
+        check(correct.mapIndexed { i, step -> seq.accept(step, i * 300L) }.count { it } == 1)
+        check(correct.mapIndexed { i, step -> seq.accept(step, i * 1000L) }.none { it })
+        check(listOf(1, 2, 4, 3, 5, 5, 5).none { seq.accept(it, 20000) })
+    }
+    private fun link() {
+        val code = Transport.code()
+        val challenge = ByteArray(24)
+        val encoded = Transport.crypt(true, code, challenge, false, "test".toByteArray())
+        check(runCatching { Transport.crypt(false, Transport.code(), challenge, false, encoded) }.isFailure)
+        check(runCatching { Transport.crypt(false, code, challenge, true, encoded) }.isFailure)
+        val addr = InetAddress.getByName("127.0.0.1")
+        ServerSocket(0, 2, addr).use { server ->
+            server.soTimeout = 4500
+            val task = FutureTask<Unit> {
+                server.accept().use { s ->
+                    Transport.serve(s, code) {
+                        val m = unpack(it).single()
+                        check(m.type == USER && m.text == "Yo 🌱")
+                        packet(m.ack(), Message(REPLY, "all good"))
+                    }
+                }
+            }
+            Thread(task).start()
+            val m = Message(USER, "Yo 🌱")
+            val response = Socket(addr, server.localPort).use { s -> unpack(Transport.client(s, code, packet(m, null))) }
+            task.get()
+            check(response.first().id == m.id && response.last().text == "all good")
+        }
+    }
+    private fun animation() {
+        val motion = Motion(Random(42))
+        repeat(7350) {
+            motion.advance(1f / 60f)
+            check(motion.sx.value.isFinite() && motion.sy.value > 0f && motion.left.value.isFinite())
+        }
+        check(motion.mood == Mood.SLEEPY)
+        check(motion.touch())
+        motion.advance(.016f)
+        check(motion.mood == Mood.WAKING)
+        repeat(75) { motion.advance(.016f) }
+        motion.boop(0f, 0f)
+        motion.advance(.016f)
+        check(motion.mood == Mood.SURPRISED)
+        repeat(100) { motion.pet(1f); motion.advance(.016f) }
+        check(motion.particles.pool.size == 52)
+        check(motion.shake())
+        motion.advance(.016f)
+        check(motion.mood == Mood.DIZZY)
+        repeat(160) { motion.advance(.016f) }
+        motion.flip(true)
+        motion.advance(.016f)
+        check(motion.mood == Mood.INVERTED)
+    }
+    private fun find(v: View, label: String): View? {
+        if (v is TextView && v.text.toString() == label) return v
+        if (v is ViewGroup) for (i in 0 until v.childCount) find(v.getChildAt(i), label)?.let { return it }
+        return null
+    }
+    private fun screens(app: Milo) {
+        fun launch() = startActivitySync(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        val a = launch()
+        waitForIdleSync()
+        runOnMainSync {
+            var view = find(a.window.decorView, "Toy mode")!!
+            while (!view.isClickable) view = view.parent as View
+            view.performClick()
+            check(app.mode == TOY && find(a.window.decorView, "Find your Bridge") != null)
+            a.onBackPressed()
+        }
+        SystemClock.sleep(1000)
+        uiAutomation.takeScreenshot()?.let { bmp ->
+            app.openFileOutput("toy.png", 0).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
+        }
+        runOnMainSync { a.finish() }
+        waitForIdleSync()
+        val again = launch()
+        waitForIdleSync()
+        runOnMainSync {
+            check(find(again.window.decorView, "Toy mode") == null)
+            again.finish()
+        }
+        waitForIdleSync()
+        app.settings.edit().putString("role", BRIDGE).putString("code", Transport.code()).commit()
+        val bridge = launch()
+        waitForIdleSync()
+        runOnMainSync {
+            check(find(bridge.window.decorView, "Send reply") != null)
+            find(bridge.window.decorView, "Test bridge")!!.performClick()
+            check(app.mail.count() == 1)
+            bridge.finish()
+        }
+        waitForIdleSync()
+        app.settings.edit().clear().commit()
+        app.mail.clear()
+    }
+}
