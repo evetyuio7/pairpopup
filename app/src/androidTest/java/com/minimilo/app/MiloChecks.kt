@@ -359,12 +359,18 @@ class MiloChecks : Instrumentation() {
         SystemClock.sleep(2100)
         ui {
             check(app.caption == "Hello there" && app.mail.oldest("speech") == null)
-            time += 31_000
+            time += 2_100
+            test.send("hello")
+        }
+        val followUp = SystemClock.elapsedRealtime() + 8000
+        while (ui { test.busy } && SystemClock.elapsedRealtime() < followUp) SystemClock.sleep(25)
+        ui {
+            check(sent.get() == 2 && test.status == "sent to Milo")
             test.notification(GMAIL_PACKAGE, n, "fallback2", time)
         }
         SystemClock.sleep(2100)
         ui {
-            check(app.caption == "First line")
+            check(app.caption == "First line" && app.waitingUntil == 0L && !test.sad)
             test.leave()
             app.configure("", "", "", true)
         }

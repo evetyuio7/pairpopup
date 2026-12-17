@@ -60,6 +60,7 @@ class GmailMilo(
     @Volatile private var generation = 0
     private var replies = 0
     private val timeout = Runnable { resume() }
+    private var previewEpoch = 0L
     private var lastMuse = 0L
     private var lastPreview = ""
     private var previewAt = 0L
@@ -153,6 +154,9 @@ class GmailMilo(
         if (busy) { app.toast("Please wait for the current operation."); return }
         if (!configured) { status = "Hold Milo to set up Gmail."; return }
         clearDeadline()
+        // A Muse reply to the previous question must not block the next mail fallback.
+        previewEpoch++
+        lastMuse = 0L
         app.caption = ""
         status = "Sending…"
         sending = true
@@ -186,10 +190,10 @@ class GmailMilo(
         if (pkg == GMAIL_PACKAGE) {
             val text = GmailPreview.read(n) ?: return
             val ticket = generation
-            val before = replies
+            val before = previewEpoch
             // Give a richer tagged Muse notification priority over the mail preview.
             app.main.postDelayed({
-                if (ticket == generation && before == replies && app.mode == GMAIL &&
+                if (ticket == generation && before == previewEpoch && app.mode == GMAIL &&
                     (lastMuse == 0L || now() - lastMuse >= 30_000)) {
                     if (speak(text, "$key:$posted")) {
                         lastPreview = text
@@ -201,7 +205,10 @@ class GmailMilo(
             for ((line, timestamp) in MuseListener.extract(n, posted)) {
                 val same = lastPreview.isNotBlank() && now() - previewAt in 0L until 30_000L &&
                     line.startsWith(lastPreview.trimEnd('…'), ignoreCase = true)
-                if (!same && speak(line, "$key:$timestamp")) lastMuse = now()
+                if (!same && speak(line, "$key:$timestamp")) {
+                    previewEpoch++
+                    lastMuse = now()
+                }
             }
         }
     }
