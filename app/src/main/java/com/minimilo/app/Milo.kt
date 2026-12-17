@@ -52,10 +52,12 @@ class Milo : Application() {
         return share.takeIf { it.resolveActivity(packageManager) != null }
     }
     fun fromToy(msg: Message) {
+        BridgeSend.log("Toy request received")
         val target = museIntent(msg.text)
         val page = screen
         if (target == null) {
             lastShare = if (museIntent("") == null) "Muse app is not installed" else "Muse has no text share target. Copy the message below."
+            BridgeSend.notArmed(this, if (source.isBlank()) "Muse missing" else "Muse share unavailable")
             if (museIntent("") == null) mail.queue("Muse app is not installed", false)
         } else {
             lastShare = "Tap the notification or share from the inbox."
@@ -66,6 +68,12 @@ class Milo : Application() {
                     lastShare = "Asked Muse to open from Home"
                     return
                 }
+            } else {
+                BridgeSend.notArmed(this, when {
+                    !settings.getBoolean("auto", true) -> "Open Muse automatically is off"
+                    msg.text.isBlank() -> "No Toy text"
+                    else -> "Open the Bridge status screen"
+                })
             }
         }
         postToyNotice(msg, target)
@@ -94,7 +102,7 @@ class Milo : Application() {
     }
     fun configure(role: String, key: String, ip: String, reset: Boolean) {
         if (mode == BRIDGE) {
-            if (role != BRIDGE) BridgeSend.setBridge(this, false) else BridgeSend.service?.stopWork()
+            if (role != BRIDGE) BridgeSend.setBridge(this, false) else BridgeSend.service?.stopWork("Bridge reconfigured")
         }
         stopService(Intent(this, LinkService::class.java))
         settings.edit().putString("role", role).putString("code", key).putString("ip", ip)
@@ -113,7 +121,7 @@ class Milo : Application() {
         connect()
     }
     fun pauseLink() {
-        if (mode == BRIDGE) BridgeSend.service?.stopWork()
+        if (mode == BRIDGE) BridgeSend.service?.stopWork("Link paused")
         settings.edit().putBoolean("link", false).apply()
         stopService(Intent(this, LinkService::class.java))
         status = "Link paused"

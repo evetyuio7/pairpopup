@@ -181,19 +181,58 @@ class MiloChecks : Instrumentation() {
         check(selected(field, history, icon) == 2)
         check(selected(field, parent, child, icon) == 1)
         check(selected(field, parent, icon) == 2)
+        val inset = Part(-1, Rect(208, 422, 246, 458), clickable = true)
+        val below = Part(-1, Rect(224, 467, 258, 502), clickable = true)
+        val right = Part(-1, Rect(262, 402, 306, 446), clickable = true)
+        check(selected(field, inset) == 1 && selected(field, below) == 1)
+        check(selected(field, inset, right) == 2)
+        check(selected(field, below, send) == 2)
+        check(selected(field, Part(-1, box, text = "Send", clickable = true)) == 1)
+        check(pick(field, Part(-1, box, text = "Send")) is Decision.Loading)
+        check(logs.last().contains("found=yes · clickable=no"))
+        check(pick(field, Part(-1, box, description = "Send", clickable = true, enabled = false), icon) is Decision.Loading)
+        check(logs.last().contains("disabled"))
+        check(pick(field, below, below) is Decision.Loading)
+        check(pick(field, Part(-1, Rect(208, 640, 240, 670), clickable = true)) is Decision.Loading)
+        check(pick(field, Part(-1, Rect(208, 100, 240, 160), clickable = true)) is Decision.Loading)
         for (label in listOf("mic", "Voice input", "Attach", "camera", "Plus")) {
             val barred = Part(-1, Rect(256, 419, 266, 429), description = label, clickable = true)
             check(selected(field, barred, icon) == 2)
         }
         check(pick(field, parent, Part(1, box, text = "Mic")) is Decision.Loading)
-        check(pick(field, Part(-1, Rect(251, 460, 280, 480), clickable = true)) is Decision.Loading)
         check(pick(field, Part(-1, Rect(1, 410, 10, 440), clickable = true)) is Decision.Loading)
-        check(pick(field, icon, Part(-1, Rect(360, 410, 380, 430), clickable = true)) is Decision.Manual)
-        check(pick(field, send, send) is Decision.Manual)
-        check(pick(field, field, send) is Decision.Manual)
-        for (bad in listOf(expected + " ", "x" + expected, expected.dropLast(1), expected.uppercase(), "")) {
-            check(pick(Part(-1, box, text = bad, editable = true), send) is Decision.Manual)
+        check(pick(field, send, send) is Decision.Loading)
+        check(pick(field, field, send) is Decision.Loading)
+        for (wrapped in listOf(expected + " ", "x" + expected, expected.dropLast(1), "other [Mini Milo] text")) {
+            check(selected(Part(-1, box, text = wrapped, editable = true), send) == 1)
+            check(logs[logs.lastIndex-1].contains("exact=no · marker=yes"))
         }
+        for (bad in listOf(expected.uppercase(), "unmarked", "", "[Mini Milo")) {
+            check(pick(Part(-1, box, text = bad, editable = true), send) is Decision.Loading)
+            check(logs[logs.lastIndex-1].contains("marker=no"))
+        }
+        check(pick(Part(-1, box, text = expected), send) is Decision.Loading)
+        check(logs[logs.lastIndex-1].contains("Composer found=no"))
+        val unrelated = Part(-1, box, text = "search", editable = true)
+        check(selected(unrelated, field, send) == 2)
+        check(logs[logs.lastIndex-1].contains("exact=yes · marker=yes"))
+        check(SCAN_INTERVAL == 500L && SHARE_WINDOW == 10_000L)
+        val delayed = ShareTicket("test.muse", expected, 0L)
+        var attempts = 0
+        var sent = 0
+        for (ms in 100L..10_600L step SCAN_INTERVAL) {
+            if (!delayed.live(ms)) continue
+            attempts++
+            val result = when {
+                ms < 3100L -> pick(send)
+                ms < 6100L -> pick(unrelated, send)
+                ms < 9600L -> pick(field)
+                else -> pick(field, below)
+            }
+            if (result is Decision.Ready) delayed.spend(ms) { sent++; true }
+        }
+        check(attempts == 20 && sent == 1)
+        stage("Delayed draft, marker matching and bottom-right fallback passed")
         check(pick(field, send, Part(-1, box, kind = "android.app.AlertDialog")) is Decision.Manual)
         check(pick(field, send, Part(-1, box, password = true)) is Decision.Manual)
         check(pick(field, send, Part(-1, box, text = "Confirm payment", clickable = true)) is Decision.Manual)
@@ -291,6 +330,14 @@ class MiloChecks : Instrumentation() {
             check(find(bridge.window.decorView, "Test bridge")!!.performClick())
             check(app.mail.count() == 1)
             check(find(bridge.window.decorView, "Auto-send: on · accessibility: missing") != null)
+            check(find(bridge.window.decorView, "Auto-send log") != null)
+            check(find(bridge.window.decorView, "Service disconnected") != null)
+            check(find(bridge.window.decorView, "Copy auto-send log") != null)
+            check(find(bridge.window.decorView, "Show all events")!!.performClick())
+            BridgeSend.notArmed(app, "Service disconnected")
+            check(BridgeSend.summary().contains("Armed=no · Service disconnected"))
+            BridgeSend.log("Muse tree (test)\nconfidential")
+            check(!BridgeSend.summary().contains("confidential"))
             bridge.chooseMode()
             check(find(bridge.window.decorView, "Settings")!!.performClick())
             val auto = find(bridge.window.decorView, "Auto-send") as android.widget.Switch
@@ -357,19 +404,17 @@ class MiloChecks : Instrumentation() {
                     if (button.contentDescription?.toString() != "Send message") return@inspect
                     fun press(arm: ShareTicket) = ComposerNodes.click(arm, root.windowId, editor, button, parts[choice.button])
                     val stale = ShareTicket(pkg, draft, SystemClock.elapsedRealtime())
-                    ui { field.setText(draft + "!") }
+                    ui { field.setText("marker removed") }
                     check(press(stale) == ClickResult.CHANGED && clicks.get() == 0)
-                    ui { field.setText(draft) }
+                    ui { field.setText("Muse " + draft + "!") }
+                    check(press(stale) == ClickResult.ACCEPTED)
                     check(press(stale) != ClickResult.ACCEPTED)
-                    val valid = ShareTicket(pkg, draft, SystemClock.elapsedRealtime())
-                    check(press(valid) == ClickResult.ACCEPTED)
-                    check(press(valid) != ClickResult.ACCEPTED)
                     waitForIdleSync()
                     check(clicks.get() == 1)
                     checked = true
                 }
                 if (checked) {
-                    stage("Live Android composer passed: mismatch blocked, one click, no repeat")
+                    stage("Live composer passed: untagged blocked, modified tagged text sent once")
                     return
                 }
             } finally { root.recycle() }

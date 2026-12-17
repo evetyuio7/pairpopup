@@ -4,7 +4,7 @@ import android.graphics.Rect
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo as Node
 
-enum class ClickResult { ACCEPTED, CHANGED, FAILED }
+enum class ClickResult { ACCEPTED, CHANGED, FAILED, EXPIRED }
 
 /** Shared by the service and the isolated Android composer test. */
 object ComposerNodes {
@@ -24,9 +24,9 @@ object ComposerNodes {
                 val bounds = Rect().also { n.getBoundsInScreen(it) }
                 nodes.add(n)
                 parts.add(Part(parent, bounds, n.className?.toString().orEmpty(),
-                    if (n.isPassword) "" else n.text?.toString().orEmpty(),
+                    if (n.isPassword || n.isShowingHintText) "" else n.text?.toString().orEmpty(),
                     if (n.isPassword) "" else n.contentDescription?.toString().orEmpty(),
-                    n.viewIdResourceName.orEmpty(), n.isClickable, n.isEditable, n.isEnabled, n.isPassword, n.isCheckable))
+                    n.viewIdResourceName.orEmpty(), canClick(n), n.isEditable, n.isEnabled, n.isPassword, n.isCheckable))
             }
             val count = n.childCount
             if (count > 600) return false
@@ -44,8 +44,10 @@ object ComposerNodes {
         } finally { acquired.forEach { it.recycle() } }
     }
 
+    private fun canClick(node: Node) = node.isClickable || node.actionList.any { it.id == Node.ACTION_CLICK }
+
     fun click(ticket: ShareTicket, id: Int, editor: Node, button: Node, original: Part): ClickResult {
-        if (!button.refresh() || !button.isVisibleToUser || !button.isClickable || !button.isEnabled ||
+        if (!button.refresh() || !button.isVisibleToUser || !canClick(button) || !button.isEnabled ||
             button.isCheckable || button.isEditable || button.packageName?.toString() != ticket.pkg ||
             button.windowId != id || button.className?.toString().orEmpty() != original.kind ||
             button.viewIdResourceName.orEmpty() != original.resource ||
@@ -54,11 +56,13 @@ object ComposerNodes {
             Rect().also { button.getBoundsInScreen(it) } != original.bounds ||
             !editor.refresh() || editor.packageName?.toString() != ticket.pkg || editor.windowId != id ||
             !editor.isVisibleToUser || !editor.isEnabled || !editor.isEditable || editor.isPassword ||
-            editor.isShowingHintText || editor.text?.toString() != ticket.expected) {
-            ticket.cancel()
+            editor.isShowingHintText || !taggedDraft(editor.text)) {
+            // No action was dispatched. The caller may inspect a fresh tree until expiry.
             return ClickResult.CHANGED
         }
-        val accepted = ticket.spend(SystemClock.elapsedRealtime()) { button.performAction(Node.ACTION_CLICK) }
+        val time = SystemClock.elapsedRealtime()
+        if (!ticket.live(time)) return ClickResult.EXPIRED
+        val accepted = ticket.spend(time) { button.performAction(Node.ACTION_CLICK) }
         return if (accepted) ClickResult.ACCEPTED else ClickResult.FAILED
     }
 }

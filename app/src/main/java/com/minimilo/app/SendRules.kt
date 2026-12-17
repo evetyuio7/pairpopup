@@ -3,13 +3,17 @@ package com.minimilo.app
 import android.graphics.Rect
 import java.util.Locale
 
-const val SHARE_PREFIX = "[Mini Milo] "
+const val SHARE_MARKER = "[Mini Milo]"
+const val SHARE_PREFIX = "$SHARE_MARKER "
+const val SCAN_INTERVAL = 500L
+const val SHARE_WINDOW = 10_000L
+fun taggedDraft(text: CharSequence?) = text?.contains(SHARE_MARKER) == true
 fun toyDraft(text: String) = if (text.startsWith(SHARE_PREFIX)) text else SHARE_PREFIX + text
 
 /** A ticket is never persisted or reused. Spend it before making a Binder call, even if that call fails. */
 class ShareTicket(val pkg: String, val expected: String, val started: Long) {
     private var spent = false
-    fun live(now: Long) = !spent && now - started in 0L until 10_000L
+    fun live(now: Long) = !spent && now - started in 0L until SHARE_WINDOW
     fun cancel() { spent = true }
     fun spend(now: Long, action: () -> Boolean): Boolean {
         if (!live(now)) return false
@@ -27,14 +31,14 @@ class Part(
 )
 
 sealed class Decision {
-    object Loading : Decision()
+    class Loading(val reason: String) : Decision()
     class Manual(val reason: String) : Decision()
     class Ready(val editor: Int, val button: Int, val method: String) : Decision()
 }
 
 object SendRules {
     private val auxiliary = Regex(
-        """(?i)mic(rophone)?|voice|attach|camera|plus|record|audio|gallery|photo|emoji|sticker|upload|file|add[_ ]|add$|video|search|clear|cancel|delete|close|menu|options|more|stop|dictat|resend|sender|schedule|send later|send to"""
+        """(?i)mic(rophone)?|voice|attach|camera|plus|record|audio|gallery|photo|emoji|sticker|upload|file|add[_ ]|add$|video|search|clear|cancel|delete|close|menu|options|more|stop|dictat|resend|sender|schedule|send later|send to|keyboard|settings|expand|thumb|reaction|feedback|picker|translate|link_button|switch|tools"""
     )
     private val sensitive = Regex(
         """(?i)\b(allow|deny|permission|approve|approval|accept|confirm|authorize|authorise|authenticate|pay|payment|purchase|checkout|transfer|money|buy|unlock|password|passcode|sign in|log in|verification|subscribe)\b"""
@@ -69,74 +73,116 @@ object SendRules {
         p.password || modalClass(p.kind) ||
             p.resource.startsWith("android:id/button") || p.resource == "android:id/alertTitle" ||
             p.resource == "android:id/parentPanel" || modalClass(p.resource) ||
-            (!p.editable && (p.clickable || p.kind.endsWith("Button") || p.kind.endsWith("TextView")) &&
+            (!p.editable && (p.clickable || p.kind.endsWith("Button") ||
+                (p.parent >= 0 && parts[p.parent].clickable)) &&
                 (sensitive.containsMatchIn(p.text.take(128)) || sensitive.containsMatchIn(p.description.take(128))))
     }
 
+    // Muse may draw the action over the corner of a multiline editor, beside it or just below it.
+    // Geometry is only used to rank nodes. The action always goes to an accessibility node.
+    private fun bottomRight(input: Rect, r: Rect): Boolean {
+        val reach = maxOf(input.height().coerceAtMost(input.width() / 2), input.width() / 4, 1)
+        return r.centerX() >= input.right - input.width() / 3 &&
+            r.left <= input.right + reach && r.right <= input.right + reach * 2 &&
+            r.centerY() >= maxOf(input.top, input.bottom - reach) &&
+            r.centerY() <= input.bottom + reach && r.width() <= reach * 2 && r.height() <= reach * 2
+    }
+
+    private fun yn(value: Boolean) = if (value) "yes" else "no"
+
     fun choose(parts: List<Part>, expected: String, log: (String) -> Unit): Decision {
-        if (blocked(parts)) return Decision.Manual("Dialog or sensitive control present")
+        if (blocked(parts)) return Decision.Manual("Dialog or sensitive control")
         val fields = parts.indices.filter { parts[it].editable }
-        if (fields.isEmpty()) return Decision.Loading
-        if (fields.size != 1) return Decision.Manual("Multiple editable fields")
-        val editor = fields.single()
-        val input = parts[editor]
-        if (input.text != expected) return Decision.Manual("Text mismatch")
-        if (!input.enabled || input.bounds.isEmpty) return Decision.Manual("Composer unavailable")
-        log("Text verified")
+        val tagged = fields.filter { taggedDraft(parts[it].text) }
+        val editor = tagged.singleOrNull() ?: fields.singleOrNull()
+        val input = editor?.let { parts[it] }
+        val exact = fields.any { parts[it].text == expected }
+        val hasText = fields.any { parts[it].text.isNotBlank() }
+        log("Composer found=${yn(fields.isNotEmpty())} · text=${yn(hasText)} · exact=${yn(exact)} · marker=${yn(tagged.isNotEmpty())}")
+        if (tagged.size > 1) return Decision.Loading("Multiple tagged composers")
+
         val targets = linkedMapOf<Int, MutableList<Part>>()
-        val nearEditor = mutableSetOf<Int>()
+        val exclude = mutableSetOf<Int>()
+        var labelWithoutButton = false
         for ((i, p) in parts.withIndex()) {
+            var parent = p.parent
+            var insideField = p.editable
+            while (parent >= 0) {
+                if (parts[parent].editable) insideField = true
+                if (p.editable) exclude.add(parent)
+                parent = parts[parent].parent
+            }
+            if (insideField) continue
             var index = i
             while (index >= 0 && !parts[index].clickable) index = parts[index].parent
             if (index >= 0) targets.getOrPut(index) { mutableListOf() }.add(p)
-            var parent = p.parent
-            while (parent >= 0) {
-                if (parent == editor) nearEditor.add(i)
-                if (i == editor) nearEditor.add(parent)
-                parent = parts[parent].parent
-            }
+            else if (listOf(p.text, p.description).any { it.trim().equals("send", true) ||
+                    it.trim().equals("send message", true) }) labelWithoutButton = true
         }
         val named = mutableListOf<Int>()
         val icons = mutableListOf<Int>()
-        val excluded = mutableListOf<String>()
-        val descriptions = mutableMapOf<Int, String>()
+        val source = mutableMapOf<Int, String>()
+        var disabled = false
+        val arrows = setOf("➤", "➢", "➜", "➔", "⬆", "↑", "▶", "⮕")
         for ((i, nodes) in targets) {
             val button = parts[i]
             val rect = button.bounds
-            if (i == editor || i in nearEditor || button.editable || rect.isEmpty || button.checkable) continue
-            val labels = nodes.flatMap { listOf(it.text, it.description) }.filter { it.isNotBlank() }
-            // A clickable transcript containing the word "send" is not a composer control.
-            val label = labels.firstOrNull { label ->
-                label.contains("Send", true) && label.length <= 64 && !label.contains('\n') &&
-                    (label.lowercase(Locale.ROOT) in safeLabels ||
-                        button.kind.endsWith("Button") || nodes.any { it.description == label } ||
-                        (rect.top < input.bounds.bottom && rect.bottom > input.bounds.top))
-            }
+            if (i in exclude || button.editable || button.checkable || rect.isEmpty) continue
+            val labels = nodes.flatMap { listOf(it.text.trim(), it.description.trim()) }.filter { it.isNotEmpty() }
             val skip = nodes.any { auxiliary.containsMatchIn(it.resource.substringAfterLast('/')) } ||
                 labels.any { auxiliary.containsMatchIn(it) || sensitive.containsMatchIn(it) || it in setOf("+", "＋") }
-            val adjacent = rect.left >= input.bounds.right && rect.top < input.bounds.bottom &&
-                rect.bottom > input.bounds.top
-            if (skip) {
-                if (adjacent || label != null) excluded.add("excluded " + rect.toShortString())
-                continue
+            if (skip) continue
+            // A transcript containing the word "send" must not become a Send control.
+            fun sendLabel(label: String, description: Boolean): Boolean {
+                val value = label.trim()
+                if (value.length !in 4..64 || !value.contains("Send", true) || '\n' in value) return false
+                return value.lowercase(Locale.ROOT) in safeLabels || description ||
+                    button.kind.endsWith("Button") || (input != null && bottomRight(input.bounds, rect))
             }
-            if (label != null) {
-                descriptions[i] = if (redact(label) == "[redacted]") "Send (partial label)" else redact(label)
-                if (button.enabled) named.add(i)
-                else return Decision.Manual("Send disabled " + rect.toShortString())
-            } else if (labels.isEmpty() && adjacent && button.enabled) icons.add(i)
+            val desc = nodes.any { sendLabel(it.description, true) }
+            val text = nodes.any { sendLabel(it.text, false) }
+            if (desc || text) {
+                if (!button.enabled) { disabled = true; continue }
+                named.add(i)
+                source[i] = if (desc) "description" else "text"
+            } else if (input != null && button.enabled && labels.all { it in arrows } &&
+                bottomRight(input.bounds, rect)) {
+                icons.add(i)
+                source[i] = "bottom-right"
+            }
         }
-        val options = if (named.isNotEmpty()) named else icons
-        val method = if (named.isNotEmpty()) "Send" else "unlabelled"
-        val details = options.map { (descriptions[it] ?: method) + " " + parts[it].bounds.toShortString() } + excluded
-        log("Candidates: " + details.ifEmpty { listOf("none") }.joinToString(", "))
-        if (options.isEmpty()) return Decision.Loading
-        val best = if (named.isNotEmpty()) named else {
-            fun area(i: Int) = parts[i].bounds.run { width().toLong() * height() }
-            val smallest = icons.minOf { area(it) }
-            icons.filter { area(it) == smallest }
+
+        val options = when {
+            named.isNotEmpty() -> named
+            disabled || labelWithoutButton -> emptyList()
+            else -> icons
         }
-        if (best.size != 1) return Decision.Manual("Ambiguous Send candidates")
-        return Decision.Ready(editor, best.single(), method)
+        val found = options.isNotEmpty() || disabled || labelWithoutButton
+        val details = when {
+            options.isNotEmpty() -> options.take(4).joinToString(" ") { source[it] + " " + parts[it].bounds.toShortString() }
+            disabled -> "disabled"
+            labelWithoutButton -> "no clickable parent"
+            else -> "no matching control"
+        }
+        log("Send found=${yn(found)} · clickable=${yn(options.isNotEmpty() || disabled)} · $details")
+        if (fields.isEmpty()) return Decision.Loading("Composer not found")
+        if (!hasText) return Decision.Loading("Composer text missing")
+        if (input == null || editor == null || !taggedDraft(input.text)) return Decision.Loading("Draft lacks $SHARE_MARKER")
+        if (!input.enabled || input.bounds.isEmpty) return Decision.Loading("Composer unavailable")
+        if (options.isEmpty()) return Decision.Loading(when {
+            disabled -> "Send disabled"
+            labelWithoutButton -> "Send is not clickable"
+            else -> "Send not found"
+        })
+        if (named.size > 1) return Decision.Loading("Multiple Send buttons")
+        val best = if (named.isNotEmpty()) named.single() else {
+            // Prefer the furthest right control in the bottom band. Never guess between ties.
+            val right = icons.maxOf { parts[it].bounds.right }
+            val edge = icons.filter { parts[it].bounds.right == right }
+            val bottom = edge.maxOf { parts[it].bounds.bottom }
+            edge.singleOrNull { parts[it].bounds.bottom == bottom }
+                ?: return Decision.Loading("Ambiguous bottom-right controls")
+        }
+        return Decision.Ready(editor, best, source.getValue(best))
     }
 }

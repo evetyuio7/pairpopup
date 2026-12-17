@@ -14,7 +14,7 @@ Both roles are remembered. To change the role, swipe right, left, up, down, then
 
 ## Enable auto-send on the REDMAGIC Bridge only
 
-If Toy is already working, keep its installed version. The 2.1 update only needs to be installed on Bridge. A new GitHub debug build may use a different signing certificate. If Android rejects the update, save any messages you need before removing the old Bridge app. Reinstalling clears Bridge history, permissions and pairing. After a fresh install, select Bridge, grant notification access again and enter its new code on Toy under **Pair or edit Bridge IP**.
+If Toy is already working, keep its installed version. The 2.2 update only needs to be installed on Bridge. A new GitHub debug build may use a different signing certificate. If Android rejects the update, save any messages you need before removing the old Bridge app. Reinstalling clears Bridge history, permissions and pairing. After a fresh install, select Bridge, grant notification access again and enter its new code on Toy under **Pair or edit Bridge IP**.
 
 1. In Bridge settings, verify **Choose Muse app** and leave **Open Muse when Bridge is visible** on. On the Bridge status screen, swipe right, left, up, down, then tap three times within five seconds. Tap **Settings** in the role panel. The extra controls appear only here.
 2. **Auto-send** and **Home after sending** default to on. Tap **Open accessibility settings**. Choose **Installed apps → Mini Milo · Muse auto-send** and review the disclosure. Android accessibility can read screen contents and act on your behalf. Enable it only if you trust this build and want incoming Toy messages to be sent without a tap. Never grant this on Toy.
@@ -25,7 +25,18 @@ If Toy is already working, keep its installed version. The 2.1 update only needs
 
 Only a fresh Toy share to the resolved, selected Muse package can start a send. An eligible automatic share carries exactly one `[Mini Milo] ` prefix. Empty launch requests, old inbox items, notification taps and manual shares stay manual. With auto-send off or the service disconnected the original sharing behavior is preserved.
 
-A pending request lasts at most ten seconds. Mini Milo checks a single visible editable field against the entire expected draft, including spaces and case. It looks for a unique Send control or its clickable parent, then considers unlabelled icons to the right of the field on the same row. A tie, edited draft, sensitive dialog or changed foreground stops the attempt. The icon rule uses layout and cannot establish what an unlabelled icon does. Test with a harmless message. There is no scrolling, typing, coordinate tap or second click. An accepted click does not prove delivery.
+Bridge scans the active Muse composer every 500 ms for up to 10 seconds after opening a fresh share. A visible editable field must contain the literal, case-sensitive marker `[Mini Milo]` anywhere. **An edited or older draft that still contains the marker can be sent.** Clear any old tagged drafts first. The full-text comparison is diagnostic only.
+
+The service prefers a Send label or content description, including a label inside a clickable parent. For an icon-only button it looks at the lower-right of the composer, including directly below the field. Layout alone cannot prove what an unlabelled icon does. Test with a harmless message. Missing, disabled or ambiguous controls get another scan. Dialogs, a locked screen and switching away from Muse stop the attempt. There is at most one click per share, even if Android reports a failed click.
+
+### Reading the Bridge log
+
+On the REDMAGIC, look under **Auto-send log** on the main Bridge status screen. **Show all events** expands the recent entries. **Copy auto-send log** copies diagnostics without the draft or the node dump. A toast explains each stopped attempt. A repeated waiting condition is logged once and the last reason appears at the 10-second timeout.
+
+- **Armed=no** explains why the share stayed manual. Check for **Service connected** separately from accessibility permission. Start a fresh dictation with Bridge visible.
+- **Composer found=yes · text=yes · exact=no · marker=yes** is allowed. A missing marker or empty field keeps scanning.
+- **Send found** and **clickable** describe the control. **bottom-right** identifies the icon fallback.
+- **Click result=true** means Android accepted the action. Confirm delivery in Muse. For **Click result=false**, check the draft and send manually if needed.
 
 About 800 ms after an accepted click, **Home after sending** requests Android Home once if the same Muse composer is still foreground and cleared. A new draft or a different window cancels Home. For two minutes after that action, a fresh Toy message can reopen Muse from the unlocked Home screen if Android permits it. Otherwise the normal Bridge notification or inbox is available. Open Bridge again to start a new hands-free session. Disable **Home after sending** to stay in Muse. A visible chat may suppress reply notifications.
 
@@ -35,7 +46,7 @@ About 800 ms after an accepted click, **Home after sending** requests Android Ho
 
 1. Paste a reply in Bridge and tap **Send reply**. Toy should speak it once.
 2. Double-tap Toy and say “can you hear me”. Check that Muse opens with `[Mini Milo] can you hear me`, sends once within about two seconds of the composer loading and returns to Home. Have Muse post a `[[MILOTOYV1]]` reply. Toy should speak it without a tap on REDMAGIC.
-3. Edit a character before the click, or run the automated mismatch checks. Confirm that no automatic click happens, the draft stays open and Diagnostics records a mismatch.
+3. Run the automated composer check. Removing the marker must prevent the click. Wrapping the marked draft in extra text must allow exactly one click. Check that missing controls time out without a click.
 4. Turn **Auto-send** off. Dictate again and confirm the original manual share behavior. Re-enable it before the next check.
 5. From Bridge, send a fresh message and let Mini Milo return to Home. Leave the phone on its unlocked launcher. Immediately after Toy speaks the first reply, dictate a second message. Confirm one send per message and no repeated first message. Check the inbox if the device blocks background activity starts.
 6. Turn **Home after sending** off, send another harmless message from Bridge, and check that Muse stays open. Turn it back on if desired.

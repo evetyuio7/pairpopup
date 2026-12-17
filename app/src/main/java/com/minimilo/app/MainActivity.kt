@@ -172,6 +172,7 @@ class MainActivity : Activity() {
         val hint = state.note("")
         val capture = body.note("", 14, SOFT, 16)
         val autoSend = body.note("", 13, SOFT, 5)
+        val refreshLog = BridgeSend.statusLog(body, app)
         body.action("Notification access") { access() }
         body.section("Send to Toy")
         val reply = body.input("Write or paste a reply", multi = true)
@@ -195,6 +196,7 @@ class MainActivity : Activity() {
             hint.text = if (app.paired) "Paired with Toy" else "Enter this code on Toy. It disappears when connected."
             capture.text = accessLabel()
             autoSend.text = BridgeSend.status(app)
+            refreshLog()
             share.text = app.lastShare.ifEmpty { "Dictated messages will appear here." }
             val messages = app.mail.list("history")
             val latest = messages.firstOrNull()?.id.orEmpty()
@@ -204,7 +206,10 @@ class MainActivity : Activity() {
                 for (m in messages) {
                     val card = list.card()
                     card.note(m.text.ifEmpty { "Request to open Muse" }, 17, TEXT).setTextIsSelectable(true)
-                    card.action(if (m.text.isBlank()) "Open Muse" else "Share with Muse") { openMuse(m.text) }
+                    card.action(if (m.text.isBlank()) "Open Muse" else "Share with Muse") {
+                        if (m.text.isNotBlank()) BridgeSend.notArmed(app, "Manual inbox share")
+                        openMuse(m.text)
+                    }
                     if (m.text.isNotBlank()) card.action("Copy message") {
                         getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Toy message", m.text))
                         app.toast("Copied")

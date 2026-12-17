@@ -1,4 +1,4 @@
 <resources>
     <string name="muse_send_title">Mini Milo · Muse auto-send</string>
-    <string name="muse_send_description">Bridge only. Checks an incoming Toy draft in the selected Muse app for up to 10 seconds, taps Send once on a match, and optionally returns to Home. A requested diagnostic captures redacted controls locally. Android grants broad access to screen content and actions. Turn this off here at any time.</string>
+    <string name="muse_send_description">Bridge only. Checks an incoming Toy draft in the selected Muse app for up to 10 seconds, taps Send once if the editor contains [Mini Milo] even if the text changed, and optionally returns to Home. A requested diagnostic captures redacted controls locally. Android grants broad access to screen content and actions. Turn this off here at any time.</string>
 </resources>
