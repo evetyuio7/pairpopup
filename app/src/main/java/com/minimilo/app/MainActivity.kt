@@ -131,7 +131,7 @@ class MainActivity : Activity() {
         body.role(false) { select(BRIDGE) }
         body.note("Use the same Wi-Fi for both phones. You can use Toy mode on its own, too.", gap = 22)
         if (app.mode.isNotEmpty()) {
-            body.action("Settings") { settings() }
+            body.action("Settings") { settings(fromSecret = true) }
             body.action("Back") { home() }
         }
     }
@@ -171,6 +171,7 @@ class MainActivity : Activity() {
         val code = state.note("", 21, PEACH, 12).apply { typeface = android.graphics.Typeface.MONOSPACE }
         val hint = state.note("")
         val capture = body.note("", 14, SOFT, 16)
+        val autoSend = body.note("", 13, SOFT, 5)
         body.action("Notification access") { access() }
         body.section("Send to Toy")
         val reply = body.input("Write or paste a reply", multi = true)
@@ -193,6 +194,7 @@ class MainActivity : Activity() {
             code.text = if (app.paired) "" else app.code.chunked(4).joinToString(" ")
             hint.text = if (app.paired) "Paired with Toy" else "Enter this code on Toy. It disappears when connected."
             capture.text = accessLabel()
+            autoSend.text = BridgeSend.status(app)
             share.text = app.lastShare.ifEmpty { "Dictated messages will appear here." }
             val messages = app.mail.list("history")
             val latest = messages.firstOrNull()?.id.orEmpty()
@@ -230,10 +232,11 @@ class MainActivity : Activity() {
                 .onFailure { app.toast("Open notification access in system settings.") }
         }
     }
-    private fun settings() {
+    private fun settings(fromSecret: Boolean = false) {
         switch("settings")
         val body = page("Mini Milo", "Settings")
         body.action(if (app.mode == TOY) "Return to Toy" else "Return to Bridge", true) { home() }
+        val sendPanel = if (fromSecret && app.mode == BRIDGE) BridgeSend.controls(body, app) else null
         body.section("Wi-Fi")
         val state = body.note("")
         if (app.mode == TOY) body.action("Pair or edit Bridge IP") { pairing() }
@@ -247,7 +250,7 @@ class MainActivity : Activity() {
             if (app.enabled) app.pauseLink() else {
                 app.settings.edit().putBoolean("link", true).apply(); app.connect(); notifyPermission()
             }
-            settings()
+            settings(fromSecret)
         }
         body.action("Test bridge") { testBridge() }
         body.section("Voice")
@@ -303,6 +306,7 @@ class MainActivity : Activity() {
             state.text = (if (app.enabled) app.status else if (app.code.isBlank()) "Local only" else "Link paused") +
                 "   ·   ${app.mail.count()} queued"
             access.text = accessLabel() + "\n" + app.source
+            sendPanel?.invoke()
         }
         update?.invoke()
     }

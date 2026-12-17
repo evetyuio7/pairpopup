@@ -8,9 +8,37 @@ A small animated desk companion for Android 8.0 and later. Install one APK on tw
 2. Put both phones on the same Wi-Fi. On the REDMAGIC, choose **Bridge mode**, allow notifications, and grant **Notification access** to Mini Milo for tagged Muse replies. Check that the detected Muse package in Settings is the one you use. Only grant this access on the phone receiving the Muse notifications.
 3. On the Arrows, choose **Toy mode**. Enter the 16 characters displayed on Bridge. Spacing and case are optional. Leave the IP blank for automatic discovery. If discovery fails, hold the face, choose **Pair or edit Bridge IP**, and enter the IPv4 address shown on Bridge. Leave the code blank to keep the saved pairing.
 4. Once both phones show **Connected**, tap **Test bridge** on the REDMAGIC. The desk phone should speak and animate. Try a manual reply and then have Muse send a notification containing `[[MILOTOYV1]] Hey, your desk is calling!`. The tag is silent.
-5. Tap the mic on Toy and grant microphone permission. Try “tell me a joke.” Double-tap the face and dictate something for Muse. If Muse opens a draft, review and send it there.
+5. Tap the mic on Toy and grant microphone permission. Try “tell me a joke.” Double-tap the face and dictate something for Muse. Enable auto-send below, or review and send the draft manually.
 
 Both roles are remembered. To change the role, swipe right, left, up, down, then tap three times, all within five seconds. Do this on the face or Bridge status area. Changing roles or resetting the Bridge code clears the local pairing, mailbox and queue. Keep the code private. It disappears after the first authenticated exchange.
+
+## Enable auto-send on the REDMAGIC Bridge only
+
+If Toy is already working, keep its installed version. The 2.1 update only needs to be installed on Bridge. A new GitHub debug build may use a different signing certificate. If Android rejects the update, save any messages you need before removing the old Bridge app. Reinstalling clears Bridge history, permissions and pairing. After a fresh install, select Bridge, grant notification access again and enter its new code on Toy under **Pair or edit Bridge IP**.
+
+1. In Bridge settings, verify **Choose Muse app** and leave **Open Muse when Bridge is visible** on. On the Bridge status screen, swipe right, left, up, down, then tap three times within five seconds. Tap **Settings** in the role panel. The extra controls appear only here.
+2. **Auto-send** and **Home after sending** default to on. Tap **Open accessibility settings**. Choose **Installed apps → Mini Milo · Muse auto-send** and review the disclosure. Android accessibility can read screen contents and act on your behalf. Enable it only if you trust this build and want incoming Toy messages to be sent without a tap. Never grant this on Toy.
+3. If Android 13 or later blocks the toggle as a restricted setting for a sideloaded app, first try the toggle once. For a device you manage, open **Settings → Apps → Mini Milo → ⋮ → Allow restricted settings**, authenticate if asked, and return to Accessibility to enable it. Menu names vary. Respect device supervision and administrator restrictions. If access is unavailable, manual sending still works. See [Android Help](https://support.google.com/android/answer/12623953).
+4. Return to the Bridge status screen. Check for **Auto-send: on · accessibility: granted**. Start with the phone unlocked and Bridge visible. For dictation, leave Toy’s **Double-tap opens Muse on Bridge** switch off.
+
+### How it behaves
+
+Only a fresh Toy share to the resolved, selected Muse package can start a send. An eligible automatic share carries exactly one `[Mini Milo] ` prefix. Empty launch requests, old inbox items, notification taps and manual shares stay manual. With auto-send off or the service disconnected the original sharing behavior is preserved.
+
+A pending request lasts at most ten seconds. Mini Milo checks a single visible editable field against the entire expected draft, including spaces and case. It looks for a unique Send control or its clickable parent, then considers unlabelled icons to the right of the field on the same row. A tie, edited draft, sensitive dialog or changed foreground stops the attempt. The icon rule uses layout and cannot establish what an unlabelled icon does. Test with a harmless message. There is no scrolling, typing, coordinate tap or second click. An accepted click does not prove delivery.
+
+About 800 ms after an accepted click, **Home after sending** requests Android Home once if the same Muse composer is still foreground and cleared. A new draft or a different window cancels Home. For two minutes after that action, a fresh Toy message can reopen Muse from the unlocked Home screen if Android permits it. Otherwise the normal Bridge notification or inbox is available. Open Bridge again to start a new hands-free session. Disable **Home after sending** to stay in Muse. A visible chat may suppress reply notifications.
+
+**Diagnostics** keeps 20 events in memory. For a failed match, open the secret panel, tap **Dump Muse node tree**, switch to the existing Muse composer within ten seconds, then return to the panel. The dump is read-only, records visible node classes, safe control labels, bounds and flags, and redacts drafts and other private text. It counts as one event. Logs clear on process exit or leaving Bridge.
+
+### Two-phone acceptance checks
+
+1. Paste a reply in Bridge and tap **Send reply**. Toy should speak it once.
+2. Double-tap Toy and say “can you hear me”. Check that Muse opens with `[Mini Milo] can you hear me`, sends once within about two seconds of the composer loading and returns to Home. Have Muse post a `[[MILOTOYV1]]` reply. Toy should speak it without a tap on REDMAGIC.
+3. Edit a character before the click, or run the automated mismatch checks. Confirm that no automatic click happens, the draft stays open and Diagnostics records a mismatch.
+4. Turn **Auto-send** off. Dictate again and confirm the original manual share behavior. Re-enable it before the next check.
+5. From Bridge, send a fresh message and let Mini Milo return to Home. Leave the phone on its unlocked launcher. Immediately after Toy speaks the first reply, dictate a second message. Confirm one send per message and no repeated first message. Check the inbox if the device blocks background activity starts.
+6. Turn **Home after sending** off, send another harmless message from Bridge, and check that Muse stays open. Turn it back on if desired.
 
 ## Play
 
@@ -18,7 +46,7 @@ Both roles are remembered. To change the role, swipe right, left, up, down, then
 - Hold the face for settings. Hold the mic to type. Volume, vibration and voice availability also depend on the phone. Use **Test bridge** on Toy for a local voice and animation check.
 - The mic answers greetings, compliments, jokes, singing, sleep and wake commands locally. Other phrases travel to Bridge if configured. **Use Toy offline** keeps them local. Double-tapping with a pairing bypasses the keyword matcher. In Toy settings, enable **Double-tap opens Muse on Bridge** to send a launch request instead.
 - On supported phones Mini Milo uses the on-device recognizer. If unavailable it offers typing or the system recognizer with offline preference. The system service may use a network connection. Install an English offline speech model and TTS voice if available.
-- Bridge can open the Muse share screen while visible. While in the background, it posts a tappable notification. It cannot force a chat app to submit a draft. If sharing is unsupported, copy the text under **From Toy** into Muse. Reply manually if Muse doesn't post a notification, Android redacts the content, or access is unavailable. Only the received part of a truncated message can be spoken.
+- Bridge can open the Muse share screen while visible. Outside the short Home follow-up period, a background Bridge posts a tappable notification. The optional accessibility service requires Muse to expose a matching composer. If sharing is unsupported, copy the text under **From Toy** into Muse. Reply manually if Muse doesn't post a notification, Android redacts the content, or access is unavailable. Only the received part of a truncated message can be spoken.
 - For single-phone use, Toy can receive tagged Muse notifications directly if Muse is installed and notification access is enabled there. Avoid enabling capture on both phones for the same conversation.
 
 ## Connection and privacy
@@ -35,4 +63,4 @@ The single app module uses Kotlin, Android platform APIs, minSdk 26, targetSdk 3
 
 For a local build with Android SDK 35 and Gradle 8.9 installed, run `gradle wrapper --gradle-version 8.9` followed by `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`.
 
-CI runs the separate instrumentation APK on API 26 and 34 emulators. Checks cover tag filtering, MessagingStyle, deduplication, saved queues, gesture timing, animation states, an encrypted socket exchange, launch, role persistence and manual replies. Run the checks only on a fresh test install. Hardware sensors, local Wi-Fi discovery, real Muse delivery and audio quality still need a two-phone check.
+CI runs the separate instrumentation APK on API 26 and 34 emulators. Checks cover tag filtering, MessagingStyle, deduplication, saved queues, gesture timing, animation states, an encrypted socket exchange, launch, role persistence, manual replies, auto-send matching, expiry, redaction, one-shot clicks, Bridge-only controls and the Home toggle. The automated checks use synthetic composer data and do not grant accessibility or message a real account. Run the checks only on a fresh test install. Hardware sensors, local Wi-Fi discovery, real Muse delivery and audio quality still need a two-phone check.

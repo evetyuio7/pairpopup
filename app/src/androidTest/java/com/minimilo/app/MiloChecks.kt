@@ -5,6 +5,8 @@ import android.content.*
 import android.os.*
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Rect
+import android.content.pm.PackageManager
 import android.view.*
 import android.widget.TextView
 import java.net.*
@@ -28,6 +30,8 @@ class MiloChecks : Instrumentation() {
             sendStatus(1, Bundle().apply { putString("check", "link() passed") })
             animation()
             sendStatus(1, Bundle().apply { putString("check", "animation() passed") })
+            autoSendChecks(app)
+            stage("Auto-send selection, privacy, expiry and one-shot checks passed")
             screens(app)
             sendStatus(1, Bundle().apply { putString("check", "screens(app) passed") })
             log.putString("result", "MINI_MILO_PASS")
@@ -156,6 +160,57 @@ class MiloChecks : Instrumentation() {
         motion.advance(.016f)
         check(motion.mood == Mood.INVERTED)
     }
+    private fun autoSendChecks(app: Milo) {
+        val expected = toyDraft("can you hear me")
+        check(expected == "[Mini Milo] can you hear me" && toyDraft(expected) == expected)
+        val box = Rect(0, 400, 250, 460)
+        val field = Part(-1, box, text = expected, editable = true)
+        val send = Part(-1, Rect(260, 410, 300, 450), description = "sEnD message", clickable = true)
+        val icon = Part(-1, Rect(310, 420, 330, 440), clickable = true)
+        val parent = Part(-1, Rect(340, 400, 388, 455), clickable = true)
+        val child = Part(1, Rect(346, 406, 380, 450), text = "SEND")
+        val logs = mutableListOf<String>()
+        fun pick(vararg nodes: Part) = SendRules.choose(nodes.toList(), expected) { logs.add(it) }
+        fun selected(vararg nodes: Part) = (pick(*nodes) as Decision.Ready).button
+        check(selected(field, send, icon) == 1)
+        check(selected(field, parent, child, icon) == 1)
+        check(selected(field, parent, icon) == 2)
+        for (label in listOf("mic", "Voice input", "Attach", "camera", "Plus")) {
+            val barred = Part(-1, Rect(256, 419, 266, 429), description = label, clickable = true)
+            check(selected(field, barred, icon) == 2)
+        }
+        check(pick(field, parent, Part(1, box, text = "Mic")) is Decision.Loading)
+        check(pick(field, Part(-1, Rect(251, 460, 280, 480), clickable = true)) is Decision.Loading)
+        check(pick(field, Part(-1, Rect(1, 410, 10, 440), clickable = true)) is Decision.Loading)
+        check(pick(field, icon, Part(-1, Rect(360, 410, 380, 430), clickable = true)) is Decision.Manual)
+        check(pick(field, send, send) is Decision.Manual)
+        check(pick(field, field, send) is Decision.Manual)
+        for (bad in listOf(expected + " ", "x" + expected, expected.dropLast(1), expected.uppercase(), "")) {
+            check(pick(Part(-1, box, text = bad, editable = true), send) is Decision.Manual)
+        }
+        check(pick(field, send, Part(-1, box, kind = "android.app.AlertDialog")) is Decision.Manual)
+        check(pick(field, send, Part(-1, box, password = true)) is Decision.Manual)
+        check(pick(field, send, Part(-1, box, text = "Confirm payment", clickable = true)) is Decision.Manual)
+        val dump = SendRules.dump(listOf(field, send, Part(-1, box, text = "Private chat", description = "Personal information")))
+        check(!dump.contains(expected) && !dump.contains("Private chat") && !dump.contains("Personal information"))
+        check(dump.contains("sEnD message") && dump.contains("editable=true") && dump.contains("bounds="))
+        check(logs.none { it.contains(expected) })
+        val first = ShareTicket("test.muse", expected, 100L)
+        check(first.live(10_099) && !first.live(10_100))
+        var clicks = 0
+        check(!first.spend(10_100) { clicks++; true })
+        val second = ShareTicket("test.muse", expected, 10_101)
+        check(!second.spend(10_102) { clicks++; false })
+        check(!second.spend(10_103) { clicks++; true } && clicks == 1)
+        val third = ShareTicket("test.muse", expected, 10_104)
+        check(third.spend(10_105) { clicks++; true })
+        check(!third.spend(10_106) { clicks++; true } && clicks == 2)
+        val cancelled = ShareTicket("test.muse", expected, 10_110)
+        cancelled.cancel()
+        check(!cancelled.spend(10_111) { clicks++; true } && clicks == 2)
+        val service = app.packageManager.getServiceInfo(BridgeSend.component(app), PackageManager.MATCH_DISABLED_COMPONENTS)
+        check(!service.enabled && service.permission == "android.permission.BIND_ACCESSIBILITY_SERVICE")
+    }
     private fun find(v: View, label: String): View? {
         if (v is TextView && v.text.toString() == label) return v
         if (v is ViewGroup) for (i in 0 until v.childCount) find(v.getChildAt(i), label)?.let { return it }
@@ -190,6 +245,9 @@ class MiloChecks : Instrumentation() {
             while (!view.isClickable) view = view.parent as View
             check(view.performClick())
             check(app.mode == TOY && find(a.window.decorView, "Find your Bridge") != null)
+            check(!BridgeSend.available(app) && BridgeSend.service == null)
+            check(app.packageManager.getComponentEnabledSetting(BridgeSend.component(app)) !=
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
             a.onBackPressed()
         }
         SystemClock.sleep(1000)
@@ -215,13 +273,31 @@ class MiloChecks : Instrumentation() {
             check(visibleFace(again.window.decorView) != null)
         }
         stage("Starting Bridge and checking the reply queue")
-        app.settings.edit().putString("role", BRIDGE).putString("code", Transport.code()).commit()
-        ui { again.recreate() }
+        ui {
+            app.configure(BRIDGE, "", "", true)
+            check(app.packageManager.getComponentEnabledSetting(BridgeSend.component(app)) ==
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
+            again.recreate()
+        }
         val bridge = awaitScreen(app, again)
         ui {
             check(find(bridge.window.decorView, "Send reply") != null)
             check(find(bridge.window.decorView, "Test bridge")!!.performClick())
             check(app.mail.count() == 1)
+            check(find(bridge.window.decorView, "Auto-send: on · accessibility: missing") != null)
+            bridge.chooseMode()
+            check(find(bridge.window.decorView, "Settings")!!.performClick())
+            val auto = find(bridge.window.decorView, "Auto-send") as android.widget.Switch
+            val home = find(bridge.window.decorView, "Home after sending") as android.widget.Switch
+            check(auto.isChecked && home.isChecked && BridgeSend.available(app))
+            auto.performClick()
+            home.performClick()
+            check(!BridgeSend.available(app) && !app.settings.getBoolean(BridgeSend.HOME, true))
+            check(find(bridge.window.decorView, "Dump Muse node tree")!!.performClick())
+            check(BridgeSend.service == null)
+            app.configure(TOY, "", "", true)
+            check(app.packageManager.getComponentEnabledSetting(BridgeSend.component(app)) ==
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
             bridge.finish()
         }
         waitForIdleSync()

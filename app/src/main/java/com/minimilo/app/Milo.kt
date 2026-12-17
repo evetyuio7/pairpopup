@@ -26,6 +26,7 @@ class Milo : Application() {
     val notices get() = getSystemService(NotificationManager::class.java)
     override fun onCreate() {
         super.onCreate()
+        if (mode == BRIDGE) BridgeSend.setBridge(this, true)
         notices.createNotificationChannel(NotificationChannel("link", "Wi-Fi connection", NotificationManager.IMPORTANCE_LOW))
         notices.createNotificationChannel(NotificationChannel("notes", "From Toy", NotificationManager.IMPORTANCE_DEFAULT).apply {
             lockscreenVisibility = Notification.VISIBILITY_PRIVATE
@@ -59,9 +60,17 @@ class Milo : Application() {
         } else {
             lastShare = "Tap the notification or share from the inbox."
             if (page != null && page.activeBridge && settings.getBoolean("auto", true)) {
-                if (page.openMuse(msg.text)) { lastShare = "Opened Muse"; return }
+                if (BridgeSend.launch(page, this, target, msg.text)) { lastShare = "Opened Muse"; return }
+            } else if (page == null && settings.getBoolean("auto", true) && msg.text.isNotBlank()) {
+                if (BridgeSend.nextFromHome(this, target, msg.text) { postToyNotice(msg, target) }) {
+                    lastShare = "Asked Muse to open from Home"
+                    return
+                }
             }
         }
+        postToyNotice(msg, target)
+    }
+    private fun postToyNotice(msg: Message, target: Intent?) {
         if (!notices.areNotificationsEnabled()) return
         val action = target ?: Intent(this, MainActivity::class.java)
         val click = PendingIntent.getActivity(this, msg.id.hashCode(), action,
@@ -84,9 +93,13 @@ class Milo : Application() {
             .onFailure { status = "Open Mini Milo to reconnect" }
     }
     fun configure(role: String, key: String, ip: String, reset: Boolean) {
+        if (mode == BRIDGE) {
+            if (role != BRIDGE) BridgeSend.setBridge(this, false) else BridgeSend.service?.stopWork()
+        }
         stopService(Intent(this, LinkService::class.java))
         settings.edit().putString("role", role).putString("code", key).putString("ip", ip)
             .putBoolean("paired", !reset && paired).putBoolean("link", key.isNotBlank()).apply()
+        if (role == BRIDGE) BridgeSend.setBridge(this, true)
         if (reset) {
             voice.clear()
             mail.clear()
@@ -100,6 +113,7 @@ class Milo : Application() {
         connect()
     }
     fun pauseLink() {
+        if (mode == BRIDGE) BridgeSend.service?.stopWork()
         settings.edit().putBoolean("link", false).apply()
         stopService(Intent(this, LinkService::class.java))
         status = "Link paused"
