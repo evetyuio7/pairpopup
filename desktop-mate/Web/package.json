@@ -1,0 +1,9 @@
+{
+  "name": "orbit-vrm-renderer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "esbuild orbit.js --bundle --format=iife --platform=browser --target=safari17 --outfile=dist/orbit.js --minify" },
+  "dependencies": { "three": "0.180.0", "@pixiv/three-vrm": "3.4.2" },
+  "devDependencies": { "esbuild": "0.25.12" }
+}
