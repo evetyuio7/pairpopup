@@ -55,7 +55,9 @@ object SendRules {
         append("Muse tree (").append(parts.size).append(" nodes, redacted)")
         for ((i, p) in parts.withIndex()) {
             val cls = p.kind.takeIf { it.length <= 120 && it.all { c -> c.isLetterOrDigit() || c in "._$" } } ?: "View"
-            fun field(s: String) = if ((p.password || p.editable) && s.isNotEmpty()) "[redacted]" else redact(s)
+            val control = p.clickable || p.kind.endsWith("Button") ||
+                (p.parent >= 0 && parts[p.parent].clickable)
+            fun field(s: String) = if ((!control || p.password || p.editable) && s.isNotEmpty()) "[redacted]" else redact(s)
             append("\n#").append(i).append(" parent=").append(p.parent).append(' ').append(cls)
             append(" text=").append(field(p.text)).append(" description=").append(field(p.description))
             append(" bounds=").append(p.bounds.toShortString()).append(" clickable=").append(p.clickable)
@@ -97,12 +99,19 @@ object SendRules {
         val named = mutableListOf<Int>()
         val icons = mutableListOf<Int>()
         val excluded = mutableListOf<String>()
+        val descriptions = mutableMapOf<Int, String>()
         for ((i, nodes) in targets) {
             val button = parts[i]
             val rect = button.bounds
             if (i == editor || i in nearEditor || button.editable || rect.isEmpty || button.checkable) continue
             val labels = nodes.flatMap { listOf(it.text, it.description) }.filter { it.isNotBlank() }
-            val label = labels.firstOrNull { it.contains("Send", true) }
+            // A clickable transcript containing the word "send" is not a composer control.
+            val label = labels.firstOrNull { label ->
+                label.contains("Send", true) && label.length <= 64 && !label.contains('\n') &&
+                    (label.lowercase(Locale.ROOT) in safeLabels ||
+                        button.kind.endsWith("Button") || nodes.any { it.description == label } ||
+                        (rect.top < input.bounds.bottom && rect.bottom > input.bounds.top))
+            }
             val skip = nodes.any { auxiliary.containsMatchIn(it.resource.substringAfterLast('/')) } ||
                 labels.any { auxiliary.containsMatchIn(it) || sensitive.containsMatchIn(it) || it in setOf("+", "＋") }
             val adjacent = rect.left >= input.bounds.right && rect.top < input.bounds.bottom &&
@@ -112,13 +121,14 @@ object SendRules {
                 continue
             }
             if (label != null) {
+                descriptions[i] = if (redact(label) == "[redacted]") "Send (partial label)" else redact(label)
                 if (button.enabled) named.add(i)
                 else return Decision.Manual("Send disabled " + rect.toShortString())
             } else if (labels.isEmpty() && adjacent && button.enabled) icons.add(i)
         }
         val options = if (named.isNotEmpty()) named else icons
         val method = if (named.isNotEmpty()) "Send" else "unlabelled"
-        val details = options.map { "$method " + parts[it].bounds.toShortString() } + excluded
+        val details = options.map { (descriptions[it] ?: method) + " " + parts[it].bounds.toShortString() } + excluded
         log("Candidates: " + details.ifEmpty { listOf("none") }.joinToString(", "))
         if (options.isEmpty()) return Decision.Loading
         val best = if (named.isNotEmpty()) named else {

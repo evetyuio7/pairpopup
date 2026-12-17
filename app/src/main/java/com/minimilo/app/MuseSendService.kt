@@ -3,7 +3,6 @@ package com.minimilo.app
 import android.accessibilityservice.AccessibilityService
 import android.app.KeyguardManager
 import android.content.Intent
-import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -119,7 +118,7 @@ class MuseSendService : AccessibilityService() {
         deadline = (ticket?.started ?: now) + 10_000L
         openedAt = SystemClock.uptimeMillis()
         handler.postDelayed(expire, 10_000L)
-        schedule(280)
+        schedule(400)
     }
     private fun schedule(delay: Long) {
         handler.removeCallbacks(inspect)
@@ -176,39 +175,8 @@ class MuseSendService : AccessibilityService() {
         } finally { all.forEach { it.recycle() } }
     }
 
-    /** Collect visible nodes in parent-first order. Never decide using a partial or unbounded tree. */
-    @Suppress("DEPRECATION")
     private fun scan(root: Node, pkg: String, block: (List<Node>, List<Part>) -> Unit) {
-        val nodes = ArrayList<Node>()
-        val parts = ArrayList<Part>()
-        val acquired = ArrayList<Node>()
-        val id = root.windowId
-        fun visit(n: Node, parent: Int, depth: Int): Boolean {
-            if (depth > 64 || acquired.size > 600 || n.windowId != id ||
-                n.packageName?.toString() != pkg) return false
-            val visible = n.isVisibleToUser
-            val index = if (visible) parts.size else parent
-            if (visible) {
-                val bounds = Rect().also { n.getBoundsInScreen(it) }
-                nodes.add(n)
-                parts.add(Part(parent, bounds, n.className?.toString().orEmpty(),
-                    if (n.isPassword) "" else n.text?.toString().orEmpty(),
-                    if (n.isPassword) "" else n.contentDescription?.toString().orEmpty(),
-                    n.viewIdResourceName.orEmpty(), n.isClickable, n.isEditable, n.isEnabled, n.isPassword, n.isCheckable))
-            }
-            val count = n.childCount
-            if (count > 600) return false
-            for (i in 0 until count) {
-                val child = n.getChild(i) ?: return false
-                acquired.add(child)
-                if (!visit(child, index, depth + 1)) return false
-            }
-            return true
-        }
-        try {
-            if (!visit(root, -1, 0)) finishWork("Incomplete or mixed window · manual")
-            else block(nodes, parts)
-        } finally { acquired.forEach { it.recycle() } }
+        if (!ComposerNodes.inspect(root, pkg, block)) finishWork("Incomplete or mixed window · manual")
     }
 
     private fun checkScreen() {
@@ -263,8 +231,9 @@ class MuseSendService : AccessibilityService() {
                     }
                     is Decision.Manual -> finishWork(choice.reason + " · manual")
                     is Decision.Ready -> {
-                        val signature = choice.method + parts[choice.button].bounds.toShortString() +
-                            parts[choice.editor].bounds.toShortString()
+                        val button = parts[choice.button]
+                        val signature = choice.method + button.resource + button.kind +
+                            button.bounds.toShortString() + parts[choice.editor].bounds.toShortString()
                         if (candidate == null) {
                             candidate = signature
                             stableAt = now
@@ -272,7 +241,7 @@ class MuseSendService : AccessibilityService() {
                         } else if (candidate != signature) {
                             finishWork("Send target moved · manual")
                         } else if (now - stableAt >= 250) {
-                            clickOnce(t, nodes[choice.editor], nodes[choice.button], parts[choice.button].bounds)
+                            clickOnce(t, nodes[choice.editor], nodes[choice.button], button)
                         }
                     }
                 }
@@ -280,21 +249,20 @@ class MuseSendService : AccessibilityService() {
         }
     }
 
-    private fun clickOnce(t: ShareTicket, editor: Node, button: Node, original: Rect) {
-        if (ticket !== t || !t.live(now) || !BridgeSend.available(app) || !app.enabled || t.pkg != app.source ||
-            !button.refresh() || !button.isVisibleToUser || !button.isClickable || !button.isEnabled ||
-            button.packageName?.toString() != t.pkg || button.windowId != windowId ||
-            Rect().also { button.getBoundsInScreen(it) } != original || !foreground(windowId) ||
-            !editor.refresh() || editor.packageName?.toString() != t.pkg || editor.windowId != windowId ||
-            !editor.isVisibleToUser || !editor.isEditable || editor.isPassword || editor.text?.toString() != t.expected) {
-            finishWork("Final text or foreground mismatch · manual")
+    private fun clickOnce(t: ShareTicket, editor: Node, button: Node, original: Part) {
+        if (ticket !== t || !t.live(now) || !BridgeSend.available(app) || !app.enabled ||
+            t.pkg != app.source || !foreground(windowId)) {
+            finishWork("Final foreground mismatch · manual")
             return
         }
         // Remove every route to a second click before the asynchronous framework event can arrive.
         handler.removeCallbacksAndMessages(null)
         ticket = null
-        val accepted = t.spend(now) { button.performAction(Node.ACTION_CLICK) }
-        if (!accepted) { finishWork("Click rejected or expired · manual, no retry"); return }
+        when (ComposerNodes.click(t, windowId, editor, button, original)) {
+            ClickResult.CHANGED -> { finishWork("Final text or control mismatch · manual"); return }
+            ClickResult.FAILED -> { finishWork("Click rejected or expired · manual, no retry"); return }
+            ClickResult.ACCEPTED -> Unit
+        }
         BridgeSend.log("Clicked Send once")
         if (app.settings.getBoolean(BridgeSend.HOME, true)) {
             returning = t.pkg

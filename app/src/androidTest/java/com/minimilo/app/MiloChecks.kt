@@ -9,6 +9,10 @@ import android.graphics.Rect
 import android.content.pm.PackageManager
 import android.view.*
 import android.widget.TextView
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import java.util.concurrent.atomic.AtomicInteger
 import java.net.*
 import java.util.concurrent.FutureTask
 import kotlin.random.Random
@@ -173,6 +177,8 @@ class MiloChecks : Instrumentation() {
         fun pick(vararg nodes: Part) = SendRules.choose(nodes.toList(), expected) { logs.add(it) }
         fun selected(vararg nodes: Part) = (pick(*nodes) as Decision.Ready).button
         check(selected(field, send, icon) == 1)
+        val history = Part(-1, Rect(15, 5, 250, 55), text = "Can you send me that?", clickable = true)
+        check(selected(field, history, icon) == 2)
         check(selected(field, parent, child, icon) == 1)
         check(selected(field, parent, icon) == 2)
         for (label in listOf("mic", "Voice input", "Attach", "camera", "Plus")) {
@@ -295,6 +301,9 @@ class MiloChecks : Instrumentation() {
             check(!BridgeSend.available(app) && !app.settings.getBoolean(BridgeSend.HOME, true))
             check(find(bridge.window.decorView, "Dump Muse node tree")!!.performClick())
             check(BridgeSend.service == null)
+        }
+        testComposer(bridge)
+        ui {
             app.configure(TOY, "", "", true)
             check(app.packageManager.getComponentEnabledSetting(BridgeSend.component(app)) ==
                 PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
@@ -303,6 +312,69 @@ class MiloChecks : Instrumentation() {
         waitForIdleSync()
         app.settings.edit().clear().commit()
         app.mail.clear()
+    }
+    /** The only click goes to this test APK's local counter. No real Muse or service grant. */
+    @Suppress("DEPRECATION")
+    private fun testComposer(activity: MainActivity) {
+        stage("Checking Android accessibility nodes in an isolated composer")
+        val pkg = activity.packageName
+        val draft = toyDraft("check")
+        val clicks = AtomicInteger()
+        val field = ui {
+            val row = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isFocusableInTouchMode = true
+            }
+            val input = EditText(activity).apply {
+                setSingleLine(true)
+                showSoftInputOnFocus = false
+                setText(draft)
+            }
+            row.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(Button(activity).apply {
+                text = "Send"
+                contentDescription = "Send message"
+                setOnClickListener { clicks.incrementAndGet() }
+            }, LinearLayout.LayoutParams(-2, -2))
+            activity.setContentView(row)
+            row.requestFocus()
+            input
+        }
+        val automation = uiAutomation
+        val deadline = SystemClock.elapsedRealtime() + 8_000L
+        while (SystemClock.elapsedRealtime() < deadline) {
+            SystemClock.sleep(150)
+            val root = automation.rootInActiveWindow ?: continue
+            try {
+                if (root.packageName?.toString() != pkg) continue
+                check(!ComposerNodes.inspect(root, "other.example") { _, _ -> error("Wrong package") })
+                var checked = false
+                ComposerNodes.inspect(root, pkg) { nodes, parts ->
+                    val choice = SendRules.choose(parts, draft) {} as? Decision.Ready ?: return@inspect
+                    val button = nodes[choice.button]
+                    val editor = nodes[choice.editor]
+                    if (button.contentDescription?.toString() != "Send message") return@inspect
+                    fun press(arm: ShareTicket) = ComposerNodes.click(arm, root.windowId, editor, button, parts[choice.button])
+                    val stale = ShareTicket(pkg, draft, SystemClock.elapsedRealtime())
+                    ui { field.setText(draft + "!") }
+                    check(press(stale) == ClickResult.CHANGED && clicks.get() == 0)
+                    ui { field.setText(draft) }
+                    check(press(stale) != ClickResult.ACCEPTED)
+                    val valid = ShareTicket(pkg, draft, SystemClock.elapsedRealtime())
+                    check(press(valid) == ClickResult.ACCEPTED)
+                    check(press(valid) != ClickResult.ACCEPTED)
+                    waitForIdleSync()
+                    check(clicks.get() == 1)
+                    checked = true
+                }
+                if (checked) {
+                    stage("Live Android composer passed: mismatch blocked, one click, no repeat")
+                    return
+                }
+            } finally { root.recycle() }
+        }
+        error("Android test composer did not expose its editor and Send button")
     }
     private fun visibleFace(v: View): FaceView? {
         if (v is FaceView && v.isShown) return v
