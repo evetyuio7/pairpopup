@@ -497,7 +497,7 @@ class MainActivity : ComponentActivity() {
         pendingForce = force
         requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7)
     }
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         val ok = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
         if (requestCode == 7 && face != null) {
