@@ -1,6 +1,9 @@
 package com.minimilo.app
 
 import android.Manifest
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.ComposeView
 import android.app.*
 import android.content.*
 import android.content.pm.PackageManager
@@ -13,7 +16,7 @@ import android.widget.*
 import java.util.Locale
 import kotlin.math.*
 
-class MainActivity : Activity() {
+class MainActivity : ComponentActivity() {
     private val app get() = application as Milo
     private val motion = Motion()
     private val dictation by lazy { Dictation(this, app) }
@@ -39,7 +42,8 @@ class MainActivity : Activity() {
         override fun doFrame(frameTimeNanos: Long) {
             if (!visible || face == null) return
             motion.listening = dictation.listening
-            motion.thinking = app.waitingUntil > SystemClock.elapsedRealtime()
+            motion.thinking = app.waitingUntil > SystemClock.elapsedRealtime() || (panel == GMAIL && app.gmail.sending)
+            motion.sad = panel == GMAIL && app.gmail.sad
             motion.talking = app.voice.speaking
             Choreographer.getInstance().postFrameCallback(this)
         }
@@ -55,7 +59,8 @@ class MainActivity : Activity() {
         app.screen = this
         app.discoverMuse()
         app.connect()
-        if (app.mode == TOY) app.voice.drain()
+        if (app.mode == GMAIL) app.gmail.resume()
+        if (app.mode == TOY || app.mode == GMAIL) app.voice.drain()
         resumeFace()
         app.main.removeCallbacks(refresh)
         app.main.post(refresh)
@@ -97,7 +102,7 @@ class MainActivity : Activity() {
         face = null
         update = null
         panel = next
-        immersive(next == TOY)
+        immersive(next == TOY || next == GMAIL)
         window.setFlags(if (next == TOY) 0 else WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         currentFocus?.let { getSystemService(android.view.inputmethod.InputMethodManager::class.java)
             .hideSoftInputFromWindow(it.windowToken, 0) }
@@ -109,27 +114,37 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         if (panel != app.mode && app.mode.isNotEmpty()) home() else super.onBackPressed()
     }
-    private fun home() { if (app.mode == TOY) toy() else bridge() }
+    private fun home() {
+        when (app.mode) {
+            TOY, GMAIL -> toy()
+            BRIDGE -> bridge()
+            else -> chooseMode()
+        }
+    }
     private fun confirm(title: String, text: String, onYes: () -> Unit) {
         AlertDialog.Builder(this).setTitle(title).setMessage(text).setNegativeButton("Cancel", null)
             .setPositiveButton("Continue") { _, _ -> onYes() }.show()
     }
     fun chooseMode() {
         switch("choose")
-        val body = page("Mini Milo", "Which phone is this?")
-        body.note("Install the same app on both phones. Each one remembers its role.", 16)
+        val body = page("Mini Milo", "Choose a mode")
+        body.note("Use Gmail Milo on one phone, or pair Toy and Bridge over Wi-Fi. This phone remembers your choice.", 16)
         fun select(role: String) {
             if (role == app.mode) { home(); return }
             val applyChoice: () -> Unit = {
                 app.configure(role, if (role == BRIDGE) Transport.code() else "", "", true)
-                if (role == TOY) pairing() else { home(); notifyPermission() }
+                when (role) {
+                    TOY -> pairing()
+                    GMAIL -> gmailSettings()
+                    else -> { home(); notifyPermission() }
+                }
             }
             if (app.mode.isEmpty()) applyChoice()
             else confirm("Change this phone’s role?", "This clears its pairing, message history and pending deliveries.", applyChoice)
         }
         body.role(true) { select(TOY) }
         body.role(false) { select(BRIDGE) }
-        body.note("Use the same Wi-Fi for both phones. You can use Toy mode on its own, too.", gap = 22)
+        body.role(true, gmail = true) { select(GMAIL) }
         if (app.mode.isNotEmpty()) {
             body.action("Settings") { settings(fromSecret = true) }
             body.action("Back") { home() }
@@ -220,6 +235,7 @@ class MainActivity : Activity() {
         update?.invoke()
     }
     fun openMuse(text: String): Boolean {
+        if (app.mode == GMAIL) return false
         val target = app.museIntent(text)
         if (target == null) {
             app.toast(if (app.museIntent("") == null) "Muse app is not installed" else "Copy the text and open Muse to paste it.")
@@ -232,12 +248,24 @@ class MainActivity : Activity() {
         return access + if (app.source.isBlank()) "  ·  Muse not found" else "  ·  Muse selected"
     }
     private fun access() {
-        confirm("Read tagged Muse replies?", "Android grants broad notification access. Mini Milo filters for the selected Muse app and only uses text after $TAG. Tagged replies may be spoken aloud.") {
+        val detail = if (app.mode == GMAIL)
+            "Android grants broad notification access. Gmail Milo reads aloud replies tagged $TAG from your selected Muse app and previews from $MILO_EMAIL in Gmail."
+        else "Android grants broad notification access. Mini Milo filters for the selected Muse app and only uses text after $TAG. Tagged replies may be spoken aloud."
+        confirm("Read Milo replies?", detail) {
             runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
                 .onFailure { app.toast("Open notification access in system settings.") }
         }
     }
+    private fun gmailSettings() {
+        switch("gmail-settings")
+        val access = mutableStateOf(accessLabel())
+        update = { access.value = accessLabel() }
+        setContentView(ComposeView(this).apply {
+            setContent { GmailSettings(app, access.value, { this@MainActivity.access() }, { chooseSource() }, { home() }) }
+        })
+    }
     private fun settings(fromSecret: Boolean = false) {
+        if (app.mode == GMAIL) { gmailSettings(); return }
         switch("settings")
         val body = page("Mini Milo", "Settings")
         body.action(if (app.mode == TOY) "Return to Toy" else "Return to Bridge", true) { home() }
@@ -339,7 +367,14 @@ class MainActivity : Activity() {
     }
 
     private fun toy() {
-        switch(TOY)
+        val gmail = app.mode == GMAIL
+        switch(if (gmail) GMAIL else TOY)
+        fun ready(): Boolean {
+            if (!gmail) return true
+            if (!app.gmail.configured) { gmailSettings(); return false }
+            if (app.gmail.busy) { app.toast("Please wait for the current operation."); return false }
+            return true
+        }
         val root = FrameLayout(this).apply { setBackgroundColor(NIGHT) }
         val v = FaceView(this, motion)
         face = v
@@ -351,10 +386,15 @@ class MainActivity : Activity() {
             setImageResource(R.drawable.mic)
             contentDescription = "Talk to Milo"
             background = box(MINT, 40)
-            setOnClickListener { awaken(); dictation.begin(false) }
-            setOnLongClickListener { typed(false); true }
+            setOnClickListener { if (ready()) { awaken(); dictation.begin(false) } }
+            setOnLongClickListener { if (ready()) typed(false); true }
         }
         val caption = label("", 15, TEXT).apply { gravity = Gravity.CENTER; maxLines = 3 }
+        if (gmail) {
+            caption.background = box(CARD, 21, EDGE)
+            caption.setPadding(dp(16), dp(10), dp(16), dp(10))
+            caption.maxLines = 5
+        }
         root.addView(caption, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(26), 0, dp(26), dp(124)) })
         root.addView(mic, FrameLayout.LayoutParams(dp(66), dp(66), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
             .apply { bottomMargin = dp(36) })
@@ -371,6 +411,10 @@ class MainActivity : Activity() {
             }
             override fun onDoubleTap(e: MotionEvent): Boolean {
                 if (face !== v || !visible) return true
+                if (gmail) {
+                    if (ready()) dictation.begin(false)
+                    return true
+                }
                 if (app.code.isNotBlank() && app.settings.getBoolean("tapLaunch", false)) {
                     app.mail.send(""); app.toast("Muse request queued")
                 } else if (app.code.isBlank() && app.museIntent("") == null) {
@@ -409,6 +453,7 @@ class MainActivity : Activity() {
             val info = when {
                 listening -> "Listening…"
                 motion.mood == Mood.SLEEPY -> ""
+                gmail -> "Gmail Milo"
                 app.code.isEmpty() -> "Mini Milo"
                 !app.enabled -> "Link paused"
                 app.status == "Connected" -> "●   Connected"
@@ -426,13 +471,18 @@ class MainActivity : Activity() {
             }
             val line = when {
                 listening -> "Go ahead, I’m listening…"
+                gmail && (app.gmail.sending || app.gmail.sad) && !app.voice.active -> app.gmail.status
                 app.caption.isNotBlank() -> app.caption
+                gmail && !app.gmail.configured -> "Tap the mic to set up Gmail"
+                gmail && app.gmail.status.isNotBlank() -> app.gmail.status
+                gmail -> ""
                 motion.thinking && app.status != "Connected" -> "Queued for Bridge"
                 motion.thinking -> "Waiting for Milo…"
                 else -> ""
             }
             if (caption.text != line) caption.text = line
-            if (motion.mood == Mood.SLEEPY && app.settings.getBoolean("wake", false) && !listening && !app.voice.active) wake.start()
+            if (gmail) caption.visibility = if (line.isEmpty()) View.INVISIBLE else View.VISIBLE
+            if (!gmail && motion.mood == Mood.SLEEPY && app.settings.getBoolean("wake", false) && !listening && !app.voice.active) wake.start()
             else wake.stop()
         }
         update?.invoke()
@@ -474,6 +524,10 @@ class MainActivity : Activity() {
     }
     fun recognized(text: String, force: Boolean) {
         awaken()
+        if (app.mode == GMAIL) {
+            if (panel == GMAIL) app.gmail.send(text)
+            return
+        }
         val local = Brain.respond(text)
         if (app.code.isNotBlank() && (force || local == null)) {
             if (text.length > 2048) { app.toast("Please use a shorter message"); return }

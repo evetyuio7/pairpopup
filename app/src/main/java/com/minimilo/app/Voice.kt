@@ -99,7 +99,7 @@ class Voice(private val app: Milo) {
     private var pausing = false
     private fun play() {
         val tts = engine ?: return
-        tts.setPitch(app.pitch)
+        tts.setPitch(if (app.mode == GMAIL) 1.3f else app.pitch)
         tts.setSpeechRate(1f)
         val text = busy?.text ?: return
         if (tts.speak(text, TextToSpeech.QUEUE_ADD, null, current.toString()) == TextToSpeech.ERROR)

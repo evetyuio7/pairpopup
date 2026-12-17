@@ -19,7 +19,7 @@ class Spring(initial: Float = 0f, private val speed: Float = 19f, private val da
     }
 }
 
-enum class Mood { IDLE, HAPPY, TALKING, LISTENING, THINKING, DIZZY, INVERTED, SURPRISED, SLEEPY, WAKING }
+enum class Mood { IDLE, HAPPY, TALKING, LISTENING, THINKING, SAD, DIZZY, INVERTED, SURPRISED, SLEEPY, WAKING }
 enum class Trick { HUM, YAWN, TWITCH, SIGH, LOOK }
 enum class Fleck { HEART, STAR, NOTE, SLEEP, DROP, GLINT }
 
@@ -133,6 +133,7 @@ class Motion(private val rng: Random = Random.Default) {
         Mood.TALKING to Pose(1f, 1.03f, -4f, .35f, .72f, 1.2f, .25f, .68f, color = 0x866afa),
         Mood.LISTENING to Pose(1f, 1.16f, -11f, .17f, .28f, .74f, .15f, .55f, 10f, .035f, 0x37ceb0, .5f),
         Mood.THINKING to Pose(.94f, 1f, 8f, .27f, .02f, .54f, .05f, .4f, -9f, 0f, 0x557ced),
+        Mood.SAD to Pose(.76f, 1.04f, 16f, .08f, -.86f, .85f, .08f, .35f, 6f, -.04f, 0x527aca, .37f),
         Mood.DIZZY to Pose(1f, 1.09f, 14f, .41f, -.35f, 1.2f, .06f, .8f, color = 0xad6bf1),
         Mood.INVERTED to Pose(1f, 1f, 15f, .16f, -.49f, 1.17f, .04f, .8f, color = 0x418db8),
         Mood.SURPRISED to Pose(1f, 1.21f, -17f, .61f, .04f, .72f, .16f, .74f, 3f, .08f, 0xffb161),
@@ -145,6 +146,7 @@ class Motion(private val rng: Random = Random.Default) {
         private set
     var listening = false
     var thinking = false
+    var sad = false
     var talking = false
     var gravityX = 0f
     var gravityY = 0f
@@ -255,6 +257,7 @@ class Motion(private val rng: Random = Random.Default) {
             pet > .18f -> Mood.HAPPY
             talking -> Mood.TALKING
             thinking -> Mood.THINKING
+            sad -> Mood.SAD
             askSleep || t - lastTouch >= 120f -> Mood.SLEEPY
             tapped < 1.45f || affection > .16f -> Mood.HAPPY
             else -> Mood.IDLE

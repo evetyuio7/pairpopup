@@ -46,6 +46,12 @@ class MuseListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val app = application as Milo
+        if (app.mode == GMAIL) {
+            if (sbn.packageName == GMAIL_PACKAGE || sbn.packageName == app.source) {
+                runCatching { app.gmail.notification(sbn.packageName, sbn.notification, sbn.key, sbn.postTime) }
+            }
+            return
+        }
         if (app.mode.isEmpty() || sbn.packageName == packageName || !app.settings.getBoolean("capture", true)) return
         if (sbn.packageName != app.source) return
         val n = sbn.notification

@@ -8,6 +8,7 @@ import android.widget.Toast
 class Milo : Application() {
     val settings by lazy { getSharedPreferences("mini", MODE_PRIVATE) }
     val mail by lazy { Mail(this) }
+    val gmail by lazy { GmailMilo(this) }
     val voice by lazy { Voice(this) }
     val main = Handler(Looper.getMainLooper())
     val mode get() = settings.getString("role", "").orEmpty()
@@ -27,6 +28,7 @@ class Milo : Application() {
     override fun onCreate() {
         super.onCreate()
         if (mode == BRIDGE) BridgeSend.setBridge(this, true)
+        if (mode == GMAIL) gmail.resume()
         notices.createNotificationChannel(NotificationChannel("link", "Wi-Fi connection", NotificationManager.IMPORTANCE_LOW))
         notices.createNotificationChannel(NotificationChannel("notes", "From Toy", NotificationManager.IMPORTANCE_DEFAULT).apply {
             lockscreenVisibility = Notification.VISIBILITY_PRIVATE
@@ -52,6 +54,7 @@ class Milo : Application() {
         return share.takeIf { it.resolveActivity(packageManager) != null }
     }
     fun fromToy(msg: Message) {
+        if (mode != BRIDGE) return
         BridgeSend.log("Toy request received")
         val target = museIntent(msg.text)
         val page = screen
@@ -96,11 +99,13 @@ class Milo : Application() {
         voice.drain()
     }
     fun connect() {
+        if (mode == GMAIL) return
         if (code.isEmpty() || !enabled) return
         runCatching { startForegroundService(Intent(this, LinkService::class.java)) }
             .onFailure { status = "Open Mini Milo to reconnect" }
     }
     fun configure(role: String, key: String, ip: String, reset: Boolean) {
+        if (mode == GMAIL && role != GMAIL) gmail.leave()
         if (mode == BRIDGE) {
             if (role != BRIDGE) BridgeSend.setBridge(this, false) else BridgeSend.service?.stopWork("Bridge reconfigured")
         }

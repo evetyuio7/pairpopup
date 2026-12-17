@@ -36,6 +36,8 @@ class MiloChecks : Instrumentation() {
             sendStatus(1, Bundle().apply { putString("check", "animation() passed") })
             autoSendChecks(app)
             stage("Auto-send selection, privacy, expiry and one-shot checks passed")
+            gmailProtocol(app)
+            stage("Gmail encryption, simulated SMTP, reply fallback and three-minute timeout passed")
             screens(app)
             sendStatus(1, Bundle().apply { putString("check", "screens(app) passed") })
             log.putString("result", "MINI_MILO_PASS")
@@ -280,12 +282,103 @@ class MiloChecks : Instrumentation() {
         }
         error("Timed out waiting for a resumed Mini Milo screen")
     }
+    private fun gmailProtocol(app: Milo) {
+        val sample = GmailAccount("sample@example.org", "abcdefghijklmnop")
+        val text = "a".repeat(39) + "🌱日本\n.\nMore text"
+        check(GmailDelivery.subject(text) == "[Mini Milo] " + "a".repeat(39) + "🌱")
+        val wire = java.io.StringWriter()
+        val greeting = "220 ready\n250-local\n250 AUTH PLAIN\n"
+        val response = greeting + "235 ok\n250 ok\n250 ok\n354 data\n250 queued\n"
+        GmailDelivery.submit(sample, text, response.reader().buffered(), wire) { true }
+        val output = wire.toString()
+        check(output.contains("RCPT TO:<milo4545@muse.ai>\r\nDATA\r\n"))
+        check(output.endsWith("\r\n.\r\nQUIT\r\n"))
+        val raw = output.substringAfter("DATA\r\n")
+        val encoded = raw.substringAfter("Subject: ").substringBefore("\r\nMIME-Version")
+        val subject = encoded.split("\r\n ").joinToString("") {
+            String(java.util.Base64.getDecoder().decode(it.removePrefix("=?UTF-8?B?").removeSuffix("?=")), Charsets.UTF_8)
+        }
+        check(subject == GmailDelivery.subject(text))
+        val body = raw.substringAfter("\r\n\r\n").substringBefore("\r\n.\r\n")
+        check(String(java.util.Base64.getMimeDecoder().decode(body), Charsets.UTF_8) == "[Mini Milo] $text")
+        val rejected = java.io.StringWriter()
+        val error = runCatching {
+            GmailDelivery.submit(sample, text, (greeting + "535 auth\n").reader().buffered(), rejected) { true }
+        }.exceptionOrNull()
+        check(error is GmailRejected && error.code == 535 && !rejected.toString().contains("MAIL FROM"))
+        check(runCatching { GmailAccount("a@example.org\r\nBcc: user@example.org", sample.password) }.isFailure)
+        val vault = GmailVault(app)
+        vault.save(sample)
+        check(vault.configured && vault.read().address == sample.address && vault.read().password == sample.password)
+        val prefs = app.getSharedPreferences("gmail_account", Context.MODE_PRIVATE)
+        val sealed = prefs.all.toString()
+        check(sample.address !in sealed && sample.password !in sealed)
+        vault.save(sample)
+        check(sealed != prefs.all.toString())
+        val n = Notification()
+        n.extras.putCharSequence(Notification.EXTRA_TITLE, "Milo <$MILO_EMAIL>")
+        n.extras.putCharSequence(Notification.EXTRA_BIG_TEXT, "Re: [Mini Milo] hi\nFirst line\nSecond line")
+        check(GmailPreview.read(n) == "First line")
+        n.extras.putCharSequence(Notification.EXTRA_TITLE, "$MILO_EMAIL.fake")
+        n.extras.putCharSequence(Notification.EXTRA_TEXT, "$MILO_EMAIL fake")
+        check(GmailPreview.read(n) == null)
+        n.extras.putCharSequence(Notification.EXTRA_TITLE, MILO_EMAIL)
+        n.flags = Notification.FLAG_GROUP_SUMMARY
+        check(GmailPreview.read(n) == null)
+        n.flags = 0
+        val sent = AtomicInteger()
+        var time = 1_000_000L
+        val test = ui {
+            app.configure(GMAIL, "", "", true)
+            app.settings.edit().putBoolean("sound", false).putString("muse", "test.muse").apply()
+            GmailMilo(app, { account, message, active ->
+                check(active() && account.address == sample.address && message == "hello")
+                sent.incrementAndGet()
+                Unit
+            }, { time }).also { it.send("hello") }
+        }
+        val end = SystemClock.elapsedRealtime() + 8000
+        while (ui { test.busy } && SystemClock.elapsedRealtime() < end) SystemClock.sleep(25)
+        ui {
+            check(sent.get() == 1 && test.status == "sent to Milo" && !test.sad)
+            time += 179_999
+            test.resume()
+            check(!test.sad)
+            time++
+            test.resume()
+            check(test.sad && test.status == "Milo is thinking, check chat")
+            val sad = Motion(Random(42)).apply { this.sad = true; advance(.016f) }
+            check(sad.mood == Mood.SAD)
+            val tagged = Notification().apply { extras.putCharSequence(Notification.EXTRA_TEXT, "$TAG Hello there") }
+            test.notification("another.app", tagged, "x", time)
+            check(test.sad)
+            test.notification(GMAIL_PACKAGE, n, "fallback", time)
+            test.notification("test.muse", tagged, "t", time)
+            check(!test.sad && app.caption == "Hello there" && app.waitingUntil == 0L)
+        }
+        SystemClock.sleep(2100)
+        ui {
+            check(app.caption == "Hello there" && app.mail.oldest("speech") == null)
+            time += 31_000
+            test.notification(GMAIL_PACKAGE, n, "fallback2", time)
+        }
+        SystemClock.sleep(2100)
+        ui {
+            check(app.caption == "First line")
+            test.leave()
+            app.configure("", "", "", true)
+        }
+        vault.forget()
+        check(!vault.configured && prefs.all.isEmpty())
+        app.settings.edit().clear().commit()
+    }
     private fun screens(app: Milo) {
         stage("Launching the role picker")
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         val a = awaitScreen(app)
         stage("Selecting Toy")
         ui {
+            check(find(a.window.decorView, "Gmail Milo") != null)
             var view = find(a.window.decorView, "Toy mode")!!
             while (!view.isClickable) view = view.parent as View
             check(view.performClick())
@@ -351,10 +444,29 @@ class MiloChecks : Instrumentation() {
         }
         testComposer(bridge)
         ui {
-            app.configure(TOY, "", "", true)
+            app.configure(GMAIL, "", "", true)
             check(app.packageManager.getComponentEnabledSetting(BridgeSend.component(app)) ==
                 PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
-            bridge.finish()
+            bridge.recreate()
+        }
+        val gmail = awaitScreen(app, bridge)
+        ui {
+            check(app.mode == GMAIL && !app.enabled && app.code.isEmpty() && !BridgeSend.available(app))
+            check(visibleFace(gmail.window.decorView) != null && !gmail.openMuse(""))
+            gmail.recognized("hello", false)
+            check(app.mail.count() == 0 && app.gmail.status.contains("set up Gmail"))
+            gmail.chooseMode()
+            check(find(gmail.window.decorView, "Settings")!!.performClick())
+        }
+        waitForIdleSync()
+        ui {
+            val root = requireNotNull(gmail.findViewById<ViewGroup>(android.R.id.content))
+            check(root.getChildAt(0) is androidx.compose.ui.platform.ComposeView)
+            check(gmail.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+            gmail.onBackPressed()
+            check(visibleFace(gmail.window.decorView) != null)
+            stage("Gmail saved mode, face, isolated routing and Compose settings passed")
+            gmail.finish()
         }
         waitForIdleSync()
         app.settings.edit().clear().commit()

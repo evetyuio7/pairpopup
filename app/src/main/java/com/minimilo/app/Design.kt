@@ -104,9 +104,9 @@ fun Activity.page(eyebrow: String, title: String): LinearLayout {
 }
 
 /** Small line illustrations for the one-time role chooser. */
-private class DeviceGlyph(c: Context, private val toy: Boolean) : View(c) {
+private class DeviceGlyph(c: Context, private val toy: Boolean, private val gmail: Boolean) : View(c) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = if (toy) PEACH else MINT
+        color = if (gmail) 0xffc5b5ff.toInt() else if (toy) PEACH else MINT
         strokeCap = Paint.Cap.ROUND
         strokeWidth = 2.6f
     }
@@ -115,7 +115,11 @@ private class DeviceGlyph(c: Context, private val toy: Boolean) : View(c) {
         p.style = Paint.Style.STROKE
         canvas.drawRoundRect(14f, 6f, 46f, 54f, 8f, 8f, p)
         canvas.drawLine(26f, 48f, 34f, 48f, p)
-        if (toy) {
+        if (gmail) {
+            canvas.drawRoundRect(19f, 20f, 41f, 36f, 2f, 2f, p)
+            canvas.drawLine(20f, 21f, 30f, 29f, p)
+            canvas.drawLine(30f, 29f, 40f, 21f, p)
+        } else if (toy) {
             canvas.drawArc(25f, 26f, 35f, 35f, 25f, 130f, false, p)
             p.style = Paint.Style.FILL
             canvas.drawOval(20f, 21f, 26f, 29f, p)
@@ -128,23 +132,23 @@ private class DeviceGlyph(c: Context, private val toy: Boolean) : View(c) {
         }
     }
 }
-fun LinearLayout.role(toy: Boolean, onChoose: () -> Unit) {
+fun LinearLayout.role(toy: Boolean, gmail: Boolean = false, onChoose: () -> Unit) {
     val c = context
     val row = LinearLayout(c).apply {
         gravity = Gravity.CENTER_VERTICAL
-        background = c.box(if (toy) 0xff30283b.toInt() else 0xff142f38.toInt(), 26,
-            if (toy) 0xff594053.toInt() else 0xff26504d.toInt())
+        background = c.box(if (gmail) 0xff272443.toInt() else if (toy) 0xff30283b.toInt() else 0xff142f38.toInt(), 26,
+            if (gmail) 0xff514779.toInt() else if (toy) 0xff594053.toInt() else 0xff26504d.toInt())
         setPadding(c.dp(11), c.dp(21), c.dp(16), c.dp(21))
         isFocusable = true
         setOnClickListener { onChoose() }
     }
-    row.addView(DeviceGlyph(c, toy), c.dp(60), c.dp(60))
+    row.addView(DeviceGlyph(c, toy, gmail), c.dp(60), c.dp(60))
     val col = LinearLayout(c).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(c.dp(7), 0, c.dp(8), 0)
     }
-    col.put(c.label(if (toy) "Toy mode" else "Bridge mode", 22, if (toy) PEACH else MINT, true), 0)
-    col.note(if (toy) "The animated face on your desk phone." else "Send messages from your main phone.", gap = 4)
+    col.put(c.label(if (gmail) "Gmail Milo" else if (toy) "Toy mode" else "Bridge mode", 22, if (gmail) 0xffc5b5ff.toInt() else if (toy) PEACH else MINT, true), 0)
+    col.note(if (gmail) "Talk to Milo by email on this phone." else if (toy) "The animated face on your desk phone." else "Send messages from your main phone.", gap = 4)
     row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
     row.addView(c.label("›", 29, SOFT))
     put(row, 16)
