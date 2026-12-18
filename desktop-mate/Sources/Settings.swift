@@ -26,7 +26,7 @@ final class SettingsEditor:NSObject {
         provider.target=self;provider.action=#selector(providerChanged)
         model.stringValue=p.model;model.placeholderString="Provider model ID"
         endpoint.stringValue=p.endpoint;endpoint.placeholderString="HTTPS or localhost HTTP"
-        apiKey.stringValue=Keys.get(p.provider.rawValue);apiKey.placeholderString="Optional for local / custom";apiKey.toolTip="Stored in macOS Keychain, not the settings file"
+        apiKey.stringValue = [.apple,.offline,.ollama].contains(p.provider) ? "" : Keys.get(p.provider.rawValue);apiKey.placeholderString="Optional for local / custom";apiKey.toolTip="Stored in macOS Keychain, not the settings file"
         personality.string=p.personality;personality.font = .systemFont(ofSize:13);personality.isRichText=false;personality.isAutomaticTextCompletionEnabled=false
         memory.state=p.memory ? .on:.off;voice.state=p.sound ? .on:.off;auto.state=p.autoWalk ? .on:.off;spaces.state=p.allSpaces ? .on:.off;fullscreen.state=p.fullscreen ? .on:.off;bridge.state=p.bridge ? .on:.off
         login.state=SMAppService.mainApp.status == .enabled ? .on:.off
@@ -40,9 +40,9 @@ final class SettingsEditor:NSObject {
         let keys=NSButton(title:"Delete provider key",target:self,action:#selector(clearKey));keys.bezelStyle = .rounded
         let buttons=NSStackView(views:[save,clear,keys]);buttons.orientation = .horizontal;buttons.spacing=8
         feedback.textColor = .secondaryLabelColor;feedback.font = .systemFont(ofSize:11)
-        let privacy=NSTextField(wrappingLabelWithString:"Cloud providers receive chat text, your prompt and recent turns. No screenshots, window names, keystrokes or desktop contents are sent. Local memory is off by default.")
+        let privacy=NSTextField(wrappingLabelWithString:"Apple on-device uses Apple Intelligence where available. Cloud providers receive your message, prompt and recent turns. Chat history is separate for each provider. Local memory is off by default.")
         privacy.textColor = .secondaryLabelColor;privacy.font = .systemFont(ofSize:11)
-        let stack=NSStackView(views:[label("AI provider"),provider,label("Model"),model,label("Endpoint (Ollama or custom only)"),endpoint,label("API key"),apiKey,label("Personality / instructions"),scroll,memory,voice,auto,spaces,fullscreen,bridge,login,label("Avatar accent / tint"),color,privacy,buttons,feedback])
+        let stack=NSStackView(views:[label("AI provider"),provider,label("Model"),model,label("Endpoint (Ollama or custom only)"),endpoint,label("API key"),apiKey,label("Personality / instructions"),scroll,memory,voice,auto,spaces,fullscreen,bridge,login,label("Lite and imported VRM accent"),color,privacy,buttons,feedback])
         stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=6;stack.translatesAutoresizingMaskIntoConstraints=false
         let container=NSView()
         container.translatesAutoresizingMaskIntoConstraints=false;container.addSubview(stack)
@@ -53,15 +53,15 @@ final class SettingsEditor:NSObject {
         updateEnabled()
     }
     var selected:Provider{Provider(rawValue:provider.titleOfSelectedItem ?? "") ?? .offline}
-    func updateEnabled(){endpoint.isEnabled=selected == .ollama || selected == .custom;model.isEnabled=selected != .offline;apiKey.isEnabled=selected != .offline && selected != .ollama}
+    func updateEnabled(){endpoint.isEnabled=selected == .ollama || selected == .custom;model.isEnabled = ![.offline,.apple].contains(selected);apiKey.isEnabled = ![.offline,.apple,.ollama].contains(selected)}
     @objc func providerChanged(){
-        if previousProvider != selected {apiKey.stringValue=Keys.get(selected.rawValue);model.stringValue="";if selected == .ollama {endpoint.stringValue="http://127.0.0.1:11434/api/chat"}else if selected == .custom{endpoint.stringValue=""};previousProvider=selected}
+        if previousProvider != selected {apiKey.stringValue = [.apple,.offline,.ollama].contains(selected) ? "" : Keys.get(selected.rawValue);model.stringValue="";if selected == .ollama {endpoint.stringValue="http://127.0.0.1:11434/api/chat"}else if selected == .custom{endpoint.stringValue=""};previousProvider=selected}
         updateEnabled();feedback.stringValue="Changes take effect after Save."
     }
     @objc func save(){
         guard let app else{return}
         do{
-            if selected != .offline && selected != .ollama {try Keys.set(selected.rawValue,apiKey.stringValue)}
+            if apiKey.isEnabled {try Keys.set(selected.rawValue,apiKey.stringValue)}
             var p=app.settings;p.provider=selected;p.model=model.stringValue;p.endpoint=endpoint.stringValue;p.personality=String(personality.string.prefix(3000))
             p.memory=memory.state == .on;p.sound=voice.state == .on;p.autoWalk=auto.state == .on;p.allSpaces=spaces.state == .on;p.fullscreen=fullscreen.state == .on;p.bridge=bridge.state == .on
             if let c=color.color.usingColorSpace(.sRGB) {p.color=String(format:"#%02X%02X%02X",Int(c.redComponent*255),Int(c.greenComponent*255),Int(c.blueComponent*255))}
@@ -72,31 +72,6 @@ final class SettingsEditor:NSObject {
         do{if login.state == .on{try SMAppService.mainApp.register()}else{try SMAppService.mainApp.unregister()};feedback.stringValue="Login item updated."}
         catch{login.state=SMAppService.mainApp.status == .enabled ? .on:.off;feedback.stringValue=error.localizedDescription}
     }
-    @objc func clearMemory(){app?.history=[];try? FileManager.default.removeItem(at:Storage.dir.appendingPathComponent("memory.json"));feedback.stringValue="Local chat memory cleared."}
+    @objc func clearMemory(){app?.archive=[:];app?.history=[];app?.chatGeneration=UUID();app?.chatEditor?.clear();try? FileManager.default.removeItem(at:Storage.dir.appendingPathComponent("memory.json"));feedback.stringValue="Local chat memory cleared."}
     @objc func clearKey(){do{try Keys.set(selected.rawValue,"");apiKey.stringValue="";feedback.stringValue="Provider key deleted."}catch{feedback.stringValue=error.localizedDescription}}
-}
-final class ChatEditor:NSObject {
-    weak var app:OrbitApp?
-    let view=NSView()
-    let transcript=NSTextView()
-    let input=NSTextField()
-    let send=NSButton(title:"Send",target:nil,action:nil)
-    init(app:OrbitApp){
-        self.app=app;super.init()
-        transcript.isEditable=false;transcript.isRichText=false;transcript.font = .systemFont(ofSize:13)
-        transcript.string=app.history.map{"\($0.role == "user" ? "You":"Orbit"): \($0.content)"}.joined(separator:"\n\n")
-        if transcript.string.isEmpty {transcript.string="Chat is offline by default. Configure a provider in Settings when you want to connect."}
-        let scroll=NSScrollView();scroll.documentView=transcript;scroll.hasVerticalScroller=true;scroll.borderType = .bezelBorder
-        input.placeholderString="Type a message…";input.target=self;input.action=#selector(submit)
-        send.target=self;send.action=#selector(submit);send.keyEquivalent="\r"
-        let row=NSStackView(views:[input,send]);row.orientation = .horizontal;row.spacing=8
-        input.setContentHuggingPriority(.defaultLow,for:.horizontal)
-        let stack=NSStackView(views:[scroll,row]);stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=10;stack.translatesAutoresizingMaskIntoConstraints=false
-        scroll.widthAnchor.constraint(equalTo:stack.widthAnchor).isActive=true;row.widthAnchor.constraint(equalTo:stack.widthAnchor).isActive=true
-        view.addSubview(stack)
-        NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo:view.leadingAnchor,constant:12),stack.trailingAnchor.constraint(equalTo:view.trailingAnchor,constant:-12),stack.topAnchor.constraint(equalTo:view.topAnchor,constant:12),stack.bottomAnchor.constraint(equalTo:view.bottomAnchor,constant:-12)])
-    }
-    @objc func submit(){let s=input.stringValue.trimmingCharacters(in:.whitespacesAndNewlines);guard !s.isEmpty,s.count<=4000,app?.chatBusy==false else{return};input.stringValue="";app?.chat(s)}
-    func append(_ line:String){transcript.string+="\n\n"+line;transcript.scrollToEndOfDocument(nil)}
-    func setBusy(_ busy:Bool){send.isEnabled = !busy;input.isEnabled = !busy;send.title=busy ? "Working…":"Send"}
 }

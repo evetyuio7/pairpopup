@@ -42,15 +42,17 @@ final class CharacterShortcut {
 
 extension OrbitApp {
     func enableShortcuts() {
-        switchShortcut.action = { [weak self] in self?.quickSwitch() }
-        switchShortcut.install()
+        if !bench {
+            switchShortcut.action = { [weak self] in self?.quickSwitch() }
+            switchShortcut.install()
+        }
         // Only poll aggregate modifier flags. No event tap, input monitoring or text capture.
         let timer = Timer(timeInterval: 0.075, repeats: true) { [weak self] _ in
             guard let self else { return }
             let flags = NSEvent.modifierFlags.intersection([.control, .option, .shift, .command, .function])
             let matches = self.holdEnabled && flags == [.control,.option] &&
                 !NSWorkspace.shared.isVoiceOverEnabled && NSApp.modalWindow == nil
-            if self.holdShortcut.poll(matched: matches, at: ProcessInfo.processInfo.systemUptime) {
+            if self.holdShortcut.poll(matched: matches, at: ProcessInfo.processInfo.systemUptime), !self.bench {
                 self.openChat()
             }
         }
@@ -79,6 +81,7 @@ extension OrbitApp {
         pressAt = nil
         character.pose = .idle
         character.select(choice)
+        chatEditor?.avatar = character.avatar
         if !bench {
             UserDefaults.standard.set(character.avatar.rawValue, forKey: "avatar")
             if character.avatar != .lite {

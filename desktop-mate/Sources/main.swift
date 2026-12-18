@@ -3,6 +3,7 @@ import AVFoundation
 import ApplicationServices
 import ServiceManagement
 import UniformTypeIdentifiers
+import CryptoKit
 
 private let sampling = CommandLine.arguments.contains("--orbit-benchmark")
 final class OrbitApp:NSObject,NSApplicationDelegate {
@@ -29,6 +30,12 @@ final class OrbitApp:NSObject,NSApplicationDelegate {
     var statusItem:NSStatusItem!
     var settings=sampling ? Preferences() : Storage.load(Preferences.self,"settings.json",fallback:Preferences())
     var history:[Message]=[]
+    var archive: [String:[Message]] = [:]
+    func profile(_ p: Preferences) -> String {
+        let endpoint = [.ollama, .custom].contains(p.provider) ? p.endpoint : ""
+        let digest = SHA256.hash(data: Data((p.provider.rawValue + "|" + endpoint).utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
     var reminders=sampling ? [] : Storage.load([Reminder].self,"reminders.json",fallback:[])
     var bridge=Bridge()
     let speech=AVSpeechSynthesizer()
@@ -43,14 +50,22 @@ final class OrbitApp:NSObject,NSApplicationDelegate {
     var motionEnds=Date.distantPast, duration:Double=0.6, activeScreen: NSScreen?
     var settingsWindow:NSWindow?
     var settingsEditor:SettingsEditor?
+    var chatGeneration = UUID()
     var chatWindow:NSWindow?
     var chatEditor:ChatEditor?
     var frontPID:pid_t?
     let edgeQueue=DispatchQueue(label:"orbit.window-geometry")
     func applicationDidFinishLaunching(_ notification:Notification) {
         NSApp.setActivationPolicy(.accessory)
-        if bench { settings.autoWalk = false }
-        if settings.memory {history=Storage.load([Message].self,"memory.json",fallback:[])}
+        if bench { settings.autoWalk = false; settings.provider = .offline }
+        if settings.memory {
+            archive = Storage.load([String:[Message]].self, "memory.json", fallback: [:])
+            // Import the MVP transcript under the currently selected provider only.
+            if archive.isEmpty {
+                archive[profile(settings)] = Storage.load([Message].self, "memory.json", fallback: [])
+            }
+            history = archive[profile(settings)] ?? []
+        }
         configure(pet);configure(bubble)
         pet.contentView=character
         bubble.ignoresMouseEvents=true
@@ -68,6 +83,7 @@ final class OrbitApp:NSObject,NSApplicationDelegate {
         character.onMenu={ [weak self] event in self?.showPetMenu(event) }
         character.onFailure = { [weak self] reason in
             guard let self else { return }
+            self.chatEditor?.avatar = self.character.avatar
             if self.bench { print("Avatar failure — " + reason) }
             else {
                 UserDefaults.standard.set(Avatar.lite.rawValue, forKey: "avatar")
@@ -82,7 +98,7 @@ final class OrbitApp:NSObject,NSApplicationDelegate {
         statusItem.button?.image=NSImage(systemSymbolName:"sparkle",accessibilityDescription:"Orbit")
         statusItem.button?.toolTip="Orbit desktop companion"
         installEditingCommands()
-        if !bench { enableShortcuts() }
+        enableShortcuts()
         updateMenu()
         let screen=NSScreen.main ?? NSScreen.screens.first
         if let screen {pet.setFrameOrigin(clamp(CGPoint(x:screen.visibleFrame.maxX-width-26,y:screen.visibleFrame.minY+16),screen:screen))}
@@ -297,8 +313,8 @@ final class OrbitApp:NSObject,NSApplicationDelegate {
     @objc func openChat(){
         if let w=chatWindow { presentChat(w);return }
         let editor=ChatEditor(app:self);chatEditor=editor
-        let w=NSWindow(contentRect:NSRect(x:0,y:0,width:440,height:410),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
-        w.title="Orbit Chat";w.isReleasedWhenClosed=false;w.contentView=editor.view;w.center();chatWindow=w
+        let w=NSWindow(contentRect:NSRect(x:0,y:0,width:440,height:485),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
+        w.minSize=NSSize(width:380,height:364);w.title="Orbit Chat";w.isReleasedWhenClosed=false;w.contentView=editor.view;w.center();chatWindow=w
         w.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         presentChat(w)
     }
@@ -313,32 +329,48 @@ final class OrbitApp:NSObject,NSApplicationDelegate {
         }
         NSApp.activate()
         w.makeKeyAndOrderFront(nil)
-        w.makeFirstResponder(chatEditor?.input)
+        chatEditor?.focus = UUID()
     }
     func chat(_ input:String){
         guard !bench else { return }
         let text=input.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !chatBusy,!text.isEmpty,text.count<=4000 else{return}
-        chatBusy=true;chatEditor?.append("You: "+text);chatEditor?.setBusy(true)
-        let prefs=settings, past=history
+        chatBusy=true;chatEditor?.append("user", text);chatEditor?.setBusy(true)
+        let prefs=settings, past=history, generation=chatGeneration
         Task { @MainActor in
             defer {chatBusy=false;chatEditor?.setBusy(false)}
             do {
                 let reply=try await ChatClient.answer(text,settings:prefs,history:past)
+                guard generation == chatGeneration else { return }
                 if prefs.provider != .offline {
                     history.append(Message(role:"user",content:text));history.append(Message(role:"assistant",content:reply));history=Array(history.suffix(24))
-                    if settings.memory {try Storage.save(history,"memory.json")}
+                    if settings.memory {
+                        archive[profile(settings)] = history
+                        do { try Storage.save(archive, "memory.json") }
+                        catch { chatEditor?.append("error", "Reply received, but local memory could not be saved.") }
+                    }
                 }
-                chatEditor?.append("Orbit: "+reply);say(reply,seconds:15)
-            }catch{chatEditor?.append("Error: "+error.localizedDescription);say("Chat request failed.",voice:false)}
+                chatEditor?.append("assistant", reply);say(reply,seconds:15)
+            }catch{guard generation == chatGeneration else {return};chatEditor?.append("error", error.localizedDescription);say("Chat request failed.",voice:false)}
         }
     }
     func apply(_ preferences:Preferences){
+        let changed = profile(settings) != profile(preferences)
         let oldBridge=settings.bridge;settings=preferences
-        if !settings.memory {history=[];try? FileManager.default.removeItem(at:Storage.dir.appendingPathComponent("memory.json"))}
+        chatEditor?.provider = preferences.provider
+        if !settings.memory {
+            archive = [:]
+            try? FileManager.default.removeItem(at:Storage.dir.appendingPathComponent("memory.json"))
+        }
+        if changed {
+            chatGeneration = UUID()
+            history = archive[profile(settings)] ?? []
+            chatEditor?.clear()
+            for turn in history { chatEditor?.append(turn.role, turn.content) }
+        }
         if !settings.sound {speech.stopSpeaking(at:.immediate)}
         if oldBridge != settings.bridge {if settings.bridge{bridge.start()}else{bridge.stop()}}
-        character.hex=settings.color;applySpaces(pet);applySpaces(bubble);saveSettings();updateMenu()
+        if character.avatar != .polybot {character.hex=settings.color};applySpaces(pet);applySpaces(bubble);saveSettings();updateMenu()
     }
 }
 let application=NSApplication.shared

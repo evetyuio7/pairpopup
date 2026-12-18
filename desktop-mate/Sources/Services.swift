@@ -3,6 +3,9 @@ import Security
 import Network
 import ApplicationServices
 import AppKit
+#if canImport(FoundationModels)
+import FoundationModels
+#endif
 
 enum OrbitError: LocalizedError {
     case message(String)
@@ -49,9 +52,9 @@ enum Keys {
         guard status == errSecSuccess else { throw OrbitError.message("Keychain write failed (\(status)).") }
     }
 }
-enum Provider: String, CaseIterable, Codable { case offline = "Offline", openAI = "OpenAI", anthropic = "Anthropic", gemini = "Gemini", ollama = "Ollama", custom = "Custom (OpenAI-compatible)" }
+enum Provider: String, CaseIterable, Codable { case offline = "Offline", apple = "Apple on-device", openAI = "OpenAI", anthropic = "Anthropic", gemini = "Gemini", ollama = "Ollama", custom = "Custom (OpenAI-compatible)" }
 struct Preferences: Codable {
-    var provider: Provider = .offline
+    var provider: Provider = ChatClient.localAvailable ? .apple : .offline
     var model = ""
     var endpoint = "http://127.0.0.1:11434/api/chat"
     var personality = "You are Orbit, a concise, friendly desktop productivity assistant. Help with tasks and learning. Do not claim to have feelings, a body, or a special relationship with the user."
@@ -69,8 +72,32 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }
 struct ChatClient {
+    static var localAvailable: Bool {
+        #if canImport(FoundationModels)
+        if #available(macOS 26.0, *) {
+            if case .available = SystemLanguageModel.default.availability { return true }
+        }
+        #endif
+        return false
+    }
+    private static func onDevice(_ text: String, preferences: Preferences, history: [Message]) async throws -> String {
+        #if canImport(FoundationModels)
+        if #available(macOS 26.0, *), localAvailable {
+            let instructions = "You are Orbit, a concise desktop helper for learning and productivity. Keep replies brief. " + String(preferences.personality.prefix(1000))
+            let session = LanguageModelSession(instructions: instructions)
+            let context = history.suffix(6).map { $0.role + ": " + String($0.content.prefix(350)) }.joined(separator: "\n")
+            let prompt = context.isEmpty ? text : "Recent conversation\n\(context)\nNew message\n\(text)"
+            let answer = try await session.respond(to: prompt)
+            return String(answer.content.prefix(4000))
+        }
+        #endif
+        throw OrbitError.message("Apple’s on-device model is unavailable. Check Apple Intelligence or choose a different provider in Settings.")
+    }
     static func answer(_ text: String, settings: Preferences, history: [Message]) async throws -> String {
         if settings.provider == .offline { return "Offline mode is active. Choose an AI provider in Settings to send chat messages, or add a reminder from the menu." }
+        if settings.provider == .apple {
+            return try await onDevice(text, preferences: settings, history: history)
+        }
         let model = settings.model.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !model.isEmpty else { throw OrbitError.message("Enter a model identifier in Settings.") }
         let key = Keys.get(settings.provider.rawValue)
@@ -97,7 +124,7 @@ struct ChatClient {
         case .ollama:
             endpoint = settings.endpoint
             body = ["model":model,"stream":false,"messages":[["role":"system","content":system]] + turns]
-        case .offline: return "Offline."
+        case .offline, .apple: return "Offline."
         }
         if [.openAI,.anthropic,.gemini].contains(settings.provider), key.isEmpty { throw OrbitError.message("No API key saved for this provider.") }
         guard let url = URL(string:endpoint), let host = url.host?.lowercased(), url.user == nil, url.password == nil, url.fragment == nil else { throw OrbitError.message("Invalid endpoint URL.") }
@@ -121,7 +148,7 @@ struct ChatClient {
         case .gemini:
             let content=(json["candidates"] as? [[String:Any]])?.first?["content"] as? [String:Any]
             result=(content?["parts"] as? [[String:Any]])?.compactMap{$0["text"] as? String}.joined(separator:"\n")
-        case .offline: break
+        case .offline, .apple: break
         }
         guard let reply=result, !reply.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { throw OrbitError.message("Provider returned no text.") }
         return String(reply.prefix(4000))

@@ -176,6 +176,28 @@ final class DesktopBenchmark {
         } else { finish(app) }
     }
     private func finish(_ app: OrbitApp) {
+        let menu = NSMenu()
+        app.menuNeedsUpdate(menu)
+        guard menu.items.contains(where: { $0.action == #selector(OrbitApp.openChat) }),
+              menu.items.contains(where: { $0.submenu?.items.contains(where: { $0.title == "Nova" }) == true }) else {
+            abort("Missing menu items"); return
+        }
+        app.openChat()
+        app.chatWindow?.contentView?.layoutSubtreeIfNeeded()
+        guard let editor = app.chatEditor, let window = app.chatWindow, window.isVisible else {
+            abort("Chat window did not open"); return
+        }
+        editor.append("user", "Test")
+        editor.append("assistant", "Ready")
+        app.openChat()
+        guard app.chatWindow === window, editor.transcript.count == 2 else {
+            abort("Chat window state was lost"); return
+        }
+        window.orderOut(nil)
+        app.openStats()
+        guard app.statsWindow?.isVisible == true else { abort("Stats window did not open"); return }
+        app.statsWindow?.orderOut(nil)
+        print("Menu, chat window reuse and performance window checks passed.")
         let info = ProcessInfo.processInfo
         let report = """
         ## Orbit CPU usage
@@ -185,7 +207,7 @@ final class DesktopBenchmark {
         |---|---:|---:|---:|---:|---|
         \(table.joined(separator: "\n"))
 
-        Two settling intervals, then ten samples per workload. Native process CPU time from getrusage divided by elapsed time. One full logical CPU is 100%. Includes the live event loop, modifiers and overlay. No roaming, Accessibility queries, AI calls, or user data. Excludes WindowServer, GPU, WebKit helpers and AI servers. Short runs vary. This is not a battery test.
+        Two settling intervals, then ten samples per workload. Native process CPU time from getrusage divided by elapsed time. One full logical CPU is 100%. Includes the live event loop, modifiers and overlay. No roaming, Accessibility queries, or AI calls. Clean session without saved preferences or chat data. Excludes WindowServer, GPU, WebKit helpers and AI servers. Short runs vary. This is not a battery test.
 
         3D smoke test — \(vrmNote). No 3D CPU total is inferred.
         """
