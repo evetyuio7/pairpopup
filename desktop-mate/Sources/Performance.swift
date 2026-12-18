@@ -102,6 +102,7 @@ final class DesktopBenchmark {
     private let modes: [(String, Avatar, Pose, Bool)] = [
         ("Nova idle", .nova, .idle, false),
         ("Nova dance", .nova, .dance, false),
+        ("Chat open", .nova, .idle, false),
         ("Orbit Lite idle", .lite, .idle, false),
         ("Hidden", .lite, .idle, true)
     ]
@@ -124,6 +125,12 @@ final class DesktopBenchmark {
     }
     private func startPhase(_ app: OrbitApp) {
         let mode = modes[index]
+        if mode.0 == "Chat open" {
+            app.openChat()
+            guard app.chatWindow?.isVisible == true else { abort("Chat panel failed to open"); return }
+        } else {
+            app.chatWindow?.orderOut(nil)
+        }
         app.chooseAvatar(mode.1, announce: false)
         if app.hidden != mode.3 { app.toggleHide() }
         app.character.pose = mode.2
@@ -161,6 +168,11 @@ final class DesktopBenchmark {
         let seconds = ProcessInfo.processInfo.systemUptime - startTime
         let frames = app.character.draws - startDraws
         if !mode.3 && frames < 10 { abort("No visible frame updates for \(mode.0)"); return }
+        if mode.0 == "Nova idle" {
+            let inside = app.character.hitCharacter(CGPoint(x: 70, y: 78))
+            let outside = app.character.hitCharacter(CGPoint(x: 12, y: 142))
+            if !inside || outside { abort("Nova alpha mask did not match the sprite"); return }
+        }
         if mode.3 && frames != 0 { abort("Unexpected rendering while hidden"); return }
         let row = String(format: "| %@ | %.2f%% | %.2f%% | %.2f | %d | %@ |", mode.0,
                          samples.mean, samples.peak, seconds, frames, app.heatLabel)

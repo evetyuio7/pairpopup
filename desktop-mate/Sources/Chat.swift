@@ -16,7 +16,7 @@ final class ChatEditor: ObservableObject {
     @Published var focus = UUID()
     @Published var provider: Provider
     @Published var avatar: Avatar
-    lazy var view = NSHostingView(rootView: Conversation(editor: self))
+    lazy var view: NSView = NSHostingView(rootView: Conversation(editor: self))
 
     init(app: OrbitApp) {
         self.app = app

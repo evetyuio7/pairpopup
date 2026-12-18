@@ -1,8 +1,18 @@
-# M1 device acceptance checklist (not run in Linux authoring environment)
+# M1 hardware checklist
+
+Run the automated benchmark separately via `bash Tests/benchmark.sh`. These checks need physical hardware or interaction.
+
+- [ ] On a fresh install verify that Nova blinks, nods and reacts to the pointer. Confirm clicks pass through empty space around ears and tail.
+- [ ] Check all right-click submenus and menu bar fallback while hidden.
+- [ ] Hold Control and Option in another app for 0.5 s. Type, dismiss with Esc, and re-open. A short tap should do nothing. Verify suspension while VoiceOver is active.
+- [ ] Switch from Polybot to Lite via the displayed shortcut, then restore it. Repeat with an imported VRM during loading. Check that the imported file survives.
+- [ ] Test the conditional local Apple provider if available, and the offline provider picker. Changing provider should isolate context.
+- [ ] Compare the status panel against the Orbit row in Activity Monitor. Run the synthetic policy tests for recovery and quit thresholds. Avoid intentionally heating up the computer.
+
 
 - [ ] Native-only build with Xcode command line tools; codesign verification; launch via open.
 - [ ] Full build with Node; verify local renderer assets exist; no runtime CDN or blank background.
-- [ ] Menu bar icon; no dock icon; robot visible and background transparent; click through empty space.
+- [ ] Menu bar icon; no dock icon; selected avatar visible and background transparent; click through empty space.
 - [ ] Single click pat, double click poke, drag and release, inspect right-click menu; test pointer at silhouette margins.
 - [ ] Move across monitors with different scaling and negative coordinates; disconnect monitor; verify pet remains visible.
 - [ ] Deny Accessibility and confirm graceful desktop-floor motion; grant and test focused-window edge perching.
