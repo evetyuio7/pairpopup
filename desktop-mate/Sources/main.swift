@@ -4,16 +4,32 @@ import ApplicationServices
 import ServiceManagement
 import UniformTypeIdentifiers
 
+private let sampling = CommandLine.arguments.contains("--orbit-benchmark")
 final class OrbitApp:NSObject,NSApplicationDelegate {
+    let bench = sampling
+    var benchmark: DesktopBenchmark? = sampling ? DesktopBenchmark() : nil
+    var thermal = ThermalPolicy()
+    var cpu = CPUWindow()
+    var processMeter = ProcessMeter()
+    var statsWindow: NSWindow?
+    var statsLabel: NSTextField?
+    var metricsTimer: Timer?
+    var shortcutTimer: Timer?
+    var currentRate = 0
+    let switchShortcut = CharacterShortcut()
+    var lastSwitch = -10.0
+    var holdShortcut = HoldShortcut()
+    var holdEnabled = sampling || !UserDefaults.standard.bool(forKey: "holdOff")
+    var interacting = false
     let width:CGFloat=150,height:CGFloat=170
     let pet=PetPanel(contentRect:NSRect(x:0,y:0,width:150,height:170),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
     let bubble=PetPanel(contentRect:NSRect(x:0,y:0,width:280,height:80),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
     let character=CharacterView(frame:NSRect(x:0,y:0,width:150,height:170))
     let bubbleText=NSTextField(wrappingLabelWithString:"")
     var statusItem:NSStatusItem!
-    var settings=Storage.load(Preferences.self,"settings.json",fallback:Preferences())
+    var settings=sampling ? Preferences() : Storage.load(Preferences.self,"settings.json",fallback:Preferences())
     var history:[Message]=[]
-    var reminders=Storage.load([Reminder].self,"reminders.json",fallback:[])
+    var reminders=sampling ? [] : Storage.load([Reminder].self,"reminders.json",fallback:[])
     var bridge=Bridge()
     let speech=AVSpeechSynthesizer()
     var tick:Timer?
@@ -33,6 +49,7 @@ final class OrbitApp:NSObject,NSApplicationDelegate {
     let edgeQueue=DispatchQueue(label:"orbit.window-geometry")
     func applicationDidFinishLaunching(_ notification:Notification) {
         NSApp.setActivationPolicy(.accessory)
+        if bench { settings.autoWalk = false }
         if settings.memory {history=Storage.load([Message].self,"memory.json",fallback:[])}
         configure(pet);configure(bubble)
         pet.contentView=character
@@ -48,27 +65,48 @@ final class OrbitApp:NSObject,NSApplicationDelegate {
         character.onPress={ [weak self] ev in self?.press(ev) }
         character.onDrag={ [weak self] ev in self?.drag(ev) }
         character.onRelease={ [weak self] ev in self?.release(ev) }
-        character.onMenu={ [weak self] _ in self?.showPetMenu() }
+        character.onMenu={ [weak self] event in self?.showPetMenu(event) }
+        character.onFailure = { [weak self] reason in
+            guard let self else { return }
+            if self.bench { print("Avatar failure — " + reason) }
+            else {
+                UserDefaults.standard.set(Avatar.lite.rawValue, forKey: "avatar")
+                self.say(String(reason.prefix(150)) + " Switched to Orbit Lite.", voice: false)
+            }
+            self.adjustRate()
+        }
         character.onStatus={ [weak self] msg in self?.say(msg,voice:false) }
         bridge.handle={ [weak self] cmd in self?.handle(cmd) ?? false }
         bridge.status={ [weak self] msg in self?.say(msg,voice:false) }
         statusItem=NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
         statusItem.button?.image=NSImage(systemSymbolName:"sparkle",accessibilityDescription:"Orbit")
         statusItem.button?.toolTip="Orbit desktop companion"
+        installEditingCommands()
+        if !bench { enableShortcuts() }
         updateMenu()
         let screen=NSScreen.main ?? NSScreen.screens.first
         if let screen {pet.setFrameOrigin(clamp(CGPoint(x:screen.visibleFrame.maxX-width-26,y:screen.visibleFrame.minY+16),screen:screen))}
         pet.orderFrontRegardless()
         if settings.bridge {bridge.start()}
-        let avatar=Storage.dir.appendingPathComponent("avatar.vrm")
-        if FileManager.default.fileExists(atPath:avatar.path){character.importModel(avatar)}
-        let timer=Timer(timeInterval:1.0/30,repeats:true){[weak self] _ in self?.step()}
-        timer.tolerance=0.005;RunLoop.main.add(timer,forMode:.common);tick=timer
+        if !bench {
+            let saved = UserDefaults.standard.string(forKey: "avatar").flatMap(Avatar.init(rawValue:))
+            let initial = saved ?? (Avatar.custom.available ? Avatar.custom : .nova)
+            let hot = ProcessInfo.processInfo.thermalState
+            let forceLite = hot == .serious || hot == .critical
+            chooseAvatar(forceLite ? .lite : (initial.available ? initial : .nova), announce: false)
+        }
+        startMonitoring()
         NotificationCenter.default.addObserver(self,selector:#selector(screenChanged),name:NSApplication.didChangeScreenParametersNotification,object:nil)
         NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(spaceChanged),name:NSWorkspace.activeSpaceDidChangeNotification,object:nil)
-        say("Orbit ready • Right-click or use the menu bar.",voice:false)
+        if !bench {
+            let notice = UserDefaults.standard.string(forKey: "guardMessage")
+            UserDefaults.standard.removeObject(forKey: "guardMessage")
+            let welcome = holdEnabled && !NSWorkspace.shared.isVoiceOverEnabled ?
+                "Right-click for controls. Hold ⌃⌥ to chat." : "Right-click for controls and chat."
+            say(notice ?? welcome, voice: false)
+        }
     }
-    func applicationWillTerminate(_ notification:Notification){tick?.invalidate();bridge.stop();speech.stopSpeaking(at:.immediate)}
+    func applicationWillTerminate(_ notification:Notification){tick?.invalidate();metricsTimer?.invalidate();shortcutTimer?.invalidate();switchShortcut.remove();character.unload();bridge.stop();speech.stopSpeaking(at:.immediate)}
     func configure(_ panel:PetPanel){
         panel.isOpaque=false;panel.backgroundColor = .clear;panel.hasShadow=false;panel.level = .floating
         panel.hidesOnDeactivate=false;panel.isMovable=false
@@ -106,16 +144,19 @@ final class OrbitApp:NSObject,NSApplicationDelegate {
         }
     }
     func step(){
+        if interacting { return }
         let now=Date(),mouse=NSEvent.mouseLocation
         if !hidden {
-            if dragging {pet.ignoresMouseEvents=false}
+            if bench { pet.ignoresMouseEvents = true }
+            else if dragging || pressAt != nil {pet.ignoresMouseEvents=false}
             else {
                 let local=CGPoint(x:mouse.x-pet.frame.minX,y:mouse.y-pet.frame.minY)
-                pet.ignoresMouseEvents = !character.hitCharacter(local)
+                let ignore = !character.bounds.contains(local) || !character.hitCharacter(local)
+                if ignore != pet.ignoresMouseEvents { pet.ignoresMouseEvents = ignore }
             }
             let g=CGPoint(x:max(-1,min(1,(mouse.x-pet.frame.midX)/150)),y:max(-1,min(1,(mouse.y-pet.frame.midY)/150)))
             character.render(gaze:g,visible:true)
-            if settings.autoWalk { refreshEdge(now:now) }
+            if settings.autoWalk && !thermal.restricted { refreshEdge(now:now) }
             if !dragging,let destination=target {
                 let p=min(1,max(0,now.timeIntervalSince(movementStart)/duration))
                 let ease=p*p*(3-2*p)
@@ -125,7 +166,7 @@ final class OrbitApp:NSObject,NSApplicationDelegate {
                 if p>=1 {target=nil;character.pose = .sit;motionEnds=now.addingTimeInterval(2)}
             } else if !dragging,now>=motionEnds {
                 if [.pat,.poke,.dance,.fall,.sleep,.sit].contains(character.pose) {character.pose = .idle}
-                if settings.autoWalk,now>=nextDecision {wander();nextDecision=now.addingTimeInterval(Double.random(in:7...14))}
+                if settings.autoWalk,!thermal.restricted,now>=nextDecision {wander();nextDecision=now.addingTimeInterval(Double.random(in:7...14))}
             }
             if now < bubbleUntil {positionBubble()} else if bubble.isVisible {bubble.orderOut(nil)}
         }
@@ -183,7 +224,7 @@ final class OrbitApp:NSObject,NSApplicationDelegate {
         if !hidden {positionBubble();bubble.orderFrontRegardless()}
         if settings.sound && voice {speech.stopSpeaking(at:.immediate);speech.speak(AVSpeechUtterance(string:String(text.prefix(1000))))}
     }
-    func saveSettings(){do{try Storage.save(settings,"settings.json")}catch{say("Settings could not be saved.",voice:false)}}
+    func saveSettings(){guard !bench else {return};do{try Storage.save(settings,"settings.json")}catch{say("Settings could not be saved.",voice:false)}}
     func persistReminders(){do{try Storage.save(reminders,"reminders.json")}catch{say("Reminder changes could not be saved.",voice:false)}}
     func addReminder(_ text:String,time:Date)->Bool{
         let t=text.trimmingCharacters(in:.whitespacesAndNewlines)
@@ -200,17 +241,8 @@ final class OrbitApp:NSObject,NSApplicationDelegate {
         default:return false
         }
     }
-    func updateMenu(){
-        let menu=NSMenu()
-        func item(_ title:String,_ action:Selector){let i=NSMenuItem(title:title,action:action,keyEquivalent:"");i.target=self;menu.addItem(i)}
-        item(hidden ? "Show Orbit":"Hide Orbit",#selector(toggleHide));item("Chat…",#selector(openChat));item("New reminder…",#selector(reminderPrompt));item("Manage reminders…",#selector(manageReminders));menu.addItem(.separator())
-        item("Import VRM avatar…",#selector(importVRM));item("Use original avatar",#selector(original));item("Dance",#selector(dance));item("Sleep",#selector(sleep));item(settings.sound ? "Mute":"Enable speech",#selector(toggleSound));menu.addItem(.separator())
-        item("Settings…",#selector(openSettings));item("Enable window-edge tracking…",#selector(permission));item("Copy Milo bridge token",#selector(copyToken));item("Quit Orbit",#selector(quit))
-        statusItem.menu=menu
-    }
-    func showPetMenu(){if let menu=statusItem.menu {menu.popUp(positioning:nil,at:NSEvent.mouseLocation,in:nil)}}
-    @objc func toggleHide(){hidden.toggle();character.pause(hidden);if hidden{pet.orderOut(nil);bubble.orderOut(nil)}else{pet.orderFrontRegardless();if Date()<bubbleUntil {positionBubble();bubble.orderFrontRegardless()}};updateMenu()}
-    @objc func toggleSound(){settings.sound.toggle();if !settings.sound{speech.stopSpeaking(at:.immediate)};saveSettings();updateMenu()}
+    @objc func toggleHide(){hidden.toggle();adjustRate();character.pause(hidden);if hidden{pet.orderOut(nil);bubble.orderOut(nil)}else{pet.orderFrontRegardless();if Date()<bubbleUntil {positionBubble();bubble.orderFrontRegardless()}};updateMenu()}
+    @objc func toggleSound(){settings.sound.toggle();settingsEditor?.voice.state = settings.sound ? .on : .off;if !settings.sound{speech.stopSpeaking(at:.immediate)};saveSettings();updateMenu()}
     @objc func dance(){emote(.dance)}
     @objc func sleep(){emote(.sleep)}
     @objc func quit(){NSApp.terminate(nil)}
@@ -223,7 +255,6 @@ final class OrbitApp:NSObject,NSApplicationDelegate {
         guard settings.bridge,!bridge.token.isEmpty else{say("Enable the Milo bridge in Settings first.",voice:false);return}
         NSPasteboard.general.clearContents();NSPasteboard.general.setString(bridge.token,forType:.string);say("Bridge token copied. Keep it private.",voice:false)
     }
-    @objc func original(){character.resetModel();try? FileManager.default.removeItem(at:Storage.dir.appendingPathComponent("avatar.vrm"));say("Original Orbit avatar.",voice:false)}
     @objc func importVRM(){
         let p=NSOpenPanel();p.allowedContentTypes=[UTType(filenameExtension:"vrm") ?? .data];p.allowsMultipleSelection=false;p.canChooseDirectories=false
         NSApp.activate(ignoringOtherApps:true)
@@ -233,7 +264,7 @@ final class OrbitApp:NSObject,NSApplicationDelegate {
             guard size>0,size<=40_000_000 else{throw OrbitError.message("Choose a VRM under 40 MB.")}
             let data=try Data(contentsOf:url);try CharacterView.validateVRM(data)
             let stored=Storage.dir.appendingPathComponent("avatar.vrm");try data.write(to:stored,options:.atomic)
-            character.importModel(stored)
+            chooseAvatar(.custom)
         }catch{say("Import failed: "+error.localizedDescription,voice:false)}
     }
     @objc func reminderPrompt(){
@@ -264,13 +295,28 @@ final class OrbitApp:NSObject,NSApplicationDelegate {
         w.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
     }
     @objc func openChat(){
-        if let w=chatWindow {w.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true);return}
+        if let w=chatWindow { presentChat(w);return }
         let editor=ChatEditor(app:self);chatEditor=editor
         let w=NSWindow(contentRect:NSRect(x:0,y:0,width:440,height:410),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
         w.title="Orbit Chat";w.isReleasedWhenClosed=false;w.contentView=editor.view;w.center();chatWindow=w
-        w.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
+        w.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        presentChat(w)
+    }
+    func presentChat(_ w: NSWindow) {
+        if w.isMiniaturized { w.deminiaturize(nil) }
+        if !w.isVisible, let screen = screen(for: NSEvent.mouseLocation) {
+            let r = screen.visibleFrame
+            let location = NSEvent.mouseLocation
+            let left = min(r.maxX - w.frame.width, max(r.minX, location.x - w.frame.width / 2))
+            let bottom = min(r.maxY - w.frame.height, max(r.minY, location.y - w.frame.height / 2))
+            w.setFrameOrigin(NSPoint(x: left, y: bottom))
+        }
+        NSApp.activate()
+        w.makeKeyAndOrderFront(nil)
+        w.makeFirstResponder(chatEditor?.input)
     }
     func chat(_ input:String){
+        guard !bench else { return }
         let text=input.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !chatBusy,!text.isEmpty,text.count<=4000 else{return}
         chatBusy=true;chatEditor?.append("You: "+text);chatEditor?.setBusy(true)

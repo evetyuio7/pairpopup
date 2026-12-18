@@ -17,6 +17,14 @@ final class PetPanel: NSPanel {
     override var canBecomeMain: Bool {false}
 }
 final class CharacterView: NSView, WKNavigationDelegate, WKScriptMessageHandler {
+    var avatar: Avatar = .nova
+    var onFailure: ((String) -> Void)?
+    private var sprite: FoxSprite?
+    private var loadingTimeout: DispatchWorkItem?
+    private(set) var draws = 0
+    private(set) var modelActive = false
+    private var lastDrawTime = -10.0
+    private var paused = false
     var pose:Pose = .idle {didSet{if pose != oldValue {epoch=Date();js("state",pose.rawValue)}}}
     var mood="neutral" {didSet{js("mood",mood)}}
     var hex="#58D9DB" {didSet{js("color",hex)}}
@@ -29,7 +37,6 @@ final class CharacterView: NSView, WKNavigationDelegate, WKScriptMessageHandler 
     var onStatus: ((String)->Void)?
     private var web:PassThroughWebView?
     private var rendererReady=false
-    private var modelActive=false
     private var requestPending:URL?
     private var lastLook=Date.distantPast
     override var isOpaque:Bool {false}
@@ -40,14 +47,22 @@ final class CharacterView: NSView, WKNavigationDelegate, WKScriptMessageHandler 
     override func rightMouseDown(with event:NSEvent){onMenu?(event)}
     func hitCharacter(_ point:CGPoint)->Bool {
         // Native silhouette / conservative approximation for imported VRM.
+        if avatar == .nova, let sprite { return sprite.contains(point) }
         if modelActive {return CGRect(x:bounds.midX-37,y:8,width:74,height:bounds.height-14).contains(point)}
         let body=CGRect(x:bounds.midX-53,y:8,width:106,height:113)
         let x=(point.x-body.midX)/(body.width/2), y=(point.y-body.midY)/(body.height/2)
         return x*x+y*y<1.13 || CGRect(x:bounds.midX-14,y:116,width:28,height:20).contains(point)
     }
     override func draw(_ dirtyRect:NSRect) {
-        if modelActive{return}
+        guard let surface = NSGraphicsContext.current?.cgContext else { return }
+        surface.clear(dirtyRect)
+        if modelActive { return }
+        draws += 1
         let t=Date().timeIntervalSince(epoch)
+        if avatar == .nova, let sprite {
+            sprite.draw(in: surface, bounds: bounds, pose: pose, gaze: gaze, time: t, mood: mood)
+            return
+        }
         let walking=pose == .walk, seated=pose == .sit || pose == .sleep
         let bob=seated ? -8.0 : walking ? abs(sin(t*11))*6 : sin(t*2)*1.8
         let squash=pose == .poke ? 0.88 : pose == .pat ? 0.95 : 1.0
@@ -85,58 +100,142 @@ final class CharacterView: NSView, WKNavigationDelegate, WKScriptMessageHandler 
         self.gaze=gaze
         if modelActive {
             if Date().timeIntervalSince(lastLook)>0.10 {lastLook=Date();web?.evaluateJavaScript("window.Orbit?.look(\(Double(gaze.x)),\(Double(gaze.y)))",completionHandler:nil)}
-        } else if visible {needsDisplay=true}
+        } else if visible {
+            let fps: Double
+            switch pose {
+            case .sleep: fps = 2
+            case .idle, .sit: fps = avatar == .lite ? 5 : 10
+            default: fps = avatar == .lite ? 10 : 30
+            }
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - lastDrawTime >= 1.0 / fps - 0.002 {
+                lastDrawTime = now
+                needsDisplay = true
+            }
+        }
     }
-    func pause(_ paused:Bool){web?.evaluateJavaScript("window.Orbit?.pause(\(paused ? "true":"false"))",completionHandler:nil)}
+    func pause(_ paused:Bool){self.paused = paused;web?.evaluateJavaScript("window.Orbit?.pause(\(paused ? "true":"false"))",completionHandler:nil)}
     private func js(_ method:String,_ value:String){
         guard rendererReady,let data=try? JSONEncoder().encode(value),let literal=String(data:data,encoding:.utf8) else{return}
         web?.evaluateJavaScript("window.Orbit?.\(method)(\(literal))",completionHandler:nil)
     }
-    func resetModel(){
-        requestPending=nil;modelActive=false;web?.isHidden=true
-        web?.evaluateJavaScript("window.Orbit?.clear()",completionHandler:nil);needsDisplay=true
+    func select(_ choice: Avatar) {
+        unload()
+        avatar = choice
+        if choice == .nova {
+            sprite = FoxSprite()
+            if sprite == nil { fail("Fox artwork unavailable.") }
+        } else if let file = choice.url {
+            importModel(file)
+        }
+        needsDisplay = true
     }
-    func importModel(_ url:URL) {
-        guard let page=Bundle.main.resourceURL?.appendingPathComponent("Web/index.html"),FileManager.default.fileExists(atPath:page.path) else {onStatus?("VRM renderer not installed. Rebuild without --native-only.");return}
-        requestPending=url
-        if rendererReady {loadPending();return}
-        if web != nil {return}
-        let config=WKWebViewConfiguration()
+    func unload() {
+        loadingTimeout?.cancel()
+        loadingTimeout = nil
+        requestPending = nil
+        rendererReady = false
+        modelActive = false
+        sprite = nil
+        // Dropping the entire view also stops the old animation loop and stale JS callbacks.
+        if let old = web {
+            web = nil
+            old.navigationDelegate = nil
+            old.configuration.userContentController.removeScriptMessageHandler(forName: "orbit")
+            old.stopLoading()
+            old.removeFromSuperview()
+        }
+        needsDisplay = true
+    }
+    private func fail(_ reason: String) {
+        unload()
+        avatar = .lite
+        onFailure?(reason)
+    }
+    private func importModel(_ url: URL) {
+        guard let page = Bundle.main.resourceURL?.appendingPathComponent("Web/index.html"),
+              FileManager.default.fileExists(atPath: page.path) else {
+            fail("VRM renderer unavailable in the native-only build.")
+            return
+        }
+        requestPending = url
+        let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
-        config.userContentController.add(self,name:"orbit")
-        let w=PassThroughWebView(frame:bounds,configuration:config)
-        w.autoresizingMask=[.width,.height];w.navigationDelegate=self
-        w.setValue(false,forKey:"drawsBackground")
-        w.isHidden=true;addSubview(w);web=w
-        w.loadFileURL(page,allowingReadAccessTo:page.deletingLastPathComponent())
+        config.userContentController.add(self, name: "orbit")
+        let w = PassThroughWebView(frame: bounds, configuration: config)
+        w.autoresizingMask = [.width, .height]
+        w.navigationDelegate = self
+        w.setValue(false, forKey: "drawsBackground")
+        w.isHidden = true
+        addSubview(w)
+        web = w
+        let timeout = DispatchWorkItem { [weak self, weak w] in
+            guard let self, let w, self.web === w, !self.modelActive else { return }
+            self.fail("The 3D avatar took too long to load.")
+        }
+        loadingTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 18, execute: timeout)
+        w.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
     }
-    func webView(_ webView:WKWebView,decidePolicyFor navigationAction:WKNavigationAction,decisionHandler:@escaping (WKNavigationActionPolicy)->Void) {
-        let allowed=Bundle.main.resourceURL?.appendingPathComponent("Web/index.html").standardizedFileURL
-        decisionHandler(navigationAction.request.url?.standardizedFileURL == allowed ? .allow:.cancel)
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let allowed = Bundle.main.resourceURL?.appendingPathComponent("Web/index.html").standardizedFileURL
+        decisionHandler(navigationAction.request.url?.standardizedFileURL == allowed ? .allow : .cancel)
     }
-    func webView(_ webView:WKWebView,didFail navigation:WKNavigation!,withError error:Error){onStatus?("Renderer error: "+error.localizedDescription);resetModel()}
-    func webViewWebContentProcessDidTerminate(_ webView:WKWebView){onStatus?("VRM renderer stopped; using built-in avatar.");resetModel();web?.configuration.userContentController.removeScriptMessageHandler(forName:"orbit");web?.removeFromSuperview();web=nil;rendererReady=false}
-    func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage){
-        guard let body=message.body as? [String:String],let type=body["type"] else{return}
+    func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if web === view { fail(error.localizedDescription) }
+    }
+    func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if web === view { fail(error.localizedDescription) }
+    }
+    func webViewWebContentProcessDidTerminate(_ view: WKWebView) {
+        if web === view { fail("The 3D renderer stopped.") }
+    }
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let w = web, w === message.webView, message.frameInfo.isMainFrame,
+              let body = message.body as? [String:String], let type = body["type"] else { return }
         switch type {
-        case "ready":rendererReady=true;loadPending()
-        case "loaded": modelActive=true;web?.isHidden=false;js("state",pose.rawValue);js("color",hex);js("mood",mood);needsDisplay=true;onStatus?("VRM avatar loaded.")
-        case "error":resetModel();onStatus?("VRM: "+(body["value"] ?? "rendering failed"))
-        default:break
+        case "ready":
+            rendererReady = true
+            loadPending()
+        case "loaded":
+            loadingTimeout?.cancel()
+            modelActive = true
+            w.isHidden = false
+            js("state", pose.rawValue)
+            if avatar != .polybot { js("color", hex) }
+            js("mood", mood)
+            pause(paused)
+            needsDisplay = true
+            onStatus?(avatar.title + " loaded.")
+        case "error": fail(body["value"] ?? "VRM rendering failed.")
+        default: break
         }
     }
-    private func loadPending(){
-        guard let url=requestPending else{return};requestPending=nil
-        do {
-            let size=(try url.resourceValues(forKeys:[.fileSizeKey])).fileSize ?? 0
-            guard size>=20,size<=40_000_000 else {throw OrbitError.message("VRM file must be under 40 MB.")}
-            let bytes=try Data(contentsOf:url)
-            try Self.validateVRM(bytes)
-            let base64=bytes.base64EncodedString()
-            web?.evaluateJavaScript("window.Orbit.load('\(base64)')"){[weak self] _,error in if let error {self?.onStatus?("VRM: "+error.localizedDescription);self?.resetModel()}}
-        }catch{onStatus?("VRM: "+error.localizedDescription)}
+    private func loadPending() {
+        guard let url = requestPending, let w = web else { return }
+        requestPending = nil
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, weak w] in
+            let result = Result<String, Error> {
+                let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                guard (20...40_000_000).contains(size) else { throw OrbitError.message("Invalid VRM size.") }
+                let data = try Data(contentsOf: url)
+                try CharacterView.validateVRM(data)
+                return data.base64EncodedString()
+            }
+            DispatchQueue.main.async {
+                guard let self, let w, self.web === w else { return }
+                switch result {
+                case .success(let base64):
+                    // Void result avoids asking WebKit to convert a JS Promise into Swift.
+                    w.evaluateJavaScript("void window.Orbit.load('\(base64)')") { [weak self, weak w] _, error in
+                        if let self, let w, self.web === w, let error { self.fail(error.localizedDescription) }
+                    }
+                case .failure(let error): self.fail(error.localizedDescription)
+                }
+            }
+        }
     }
-    static func validateVRM(_ data:Data)throws{
+    nonisolated static func validateVRM(_ data:Data)throws{
         // Basic GLB validation and strict self-contained geometry/textures.
         func u32(_ start:Int)->Int{(0..<4).reduce(0){$0 | Int(data[start+$1])<<($1*8)}}
         guard data.count>=20,u32(0)==0x46546c67,u32(4)==2,u32(8)==data.count,u32(16)==0x4e4f534a else {throw OrbitError.message("Expected a VRM/GLB 2.0 binary.")}
