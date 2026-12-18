@@ -66,7 +66,7 @@ Move the built app to Applications before granting Accessibility or setting Star
 
 ## Window edge behaviour and permissions
 
-Choose "Enable window-edge tracking…" in the menu. The optional macOS Accessibility request opens a system prompt. Grant Orbit access via System Settings > Privacy & Security > Accessibility. Orbit checks trust before accessing only the focused window's rectangle. It does not read window titles, text, keyboard input or screenshots. Without permission, normal desktop-floor motion works.
+Choose "Controls → Window Tracking Permission…" in the menu. The optional macOS Accessibility request opens a system prompt. Grant Orbit access via System Settings > Privacy & Security > Accessibility. Orbit checks trust before accessing only the focused window's rectangle. It does not read window titles, text, keyboard input or screenshots. Without permission, normal desktop-floor motion works.
 
 The algorithm reads focused-window position/size at approximately 1.1-second intervals on a background queue, converts AX global top-left coordinates into AppKit bottom-left coordinates, chooses the display and clamps movement to its visible bounds. When an edge has enough space, the pet moves or jumps toward it; otherwise it walks at the desktop floor. No dependency on private window server APIs. Window-edge collisions and multiple simultaneous platform candidates are v1 work.
 

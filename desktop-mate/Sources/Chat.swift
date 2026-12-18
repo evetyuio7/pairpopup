@@ -7,7 +7,6 @@ struct ChatLine: Identifiable {
     var text: String
 }
 
-@MainActor
 final class ChatEditor: ObservableObject {
     weak var app: OrbitApp?
     @Published var transcript: [ChatLine] = []
@@ -16,7 +15,7 @@ final class ChatEditor: ObservableObject {
     @Published var focus = UUID()
     @Published var provider: Provider
     @Published var avatar: Avatar
-    lazy var view: NSView = NSHostingView(rootView: Conversation(editor: self))
+    lazy var view: NSView = MainActor.assumeIsolated { NSHostingView(rootView: Conversation(editor: self)) }
 
     init(app: OrbitApp) {
         self.app = app
