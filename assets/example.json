@@ -1,0 +1,13 @@
+{
+  "task_id":"INV-DEMO","depth":1,
+  "checked_urls":["https://juniper.example/about"],
+  "facts":[
+   {"claim":"Juniper Atlas Ltd","category":"legal_name","source_url":"https://companies.example/records/834","source_type":"official_registry","date_found_on_page":"2026-01-09","entity_match_confidence":"high"},
+   {"claim":"Juniper Atlas Ltd","category":"legal_name","source_url":"https://juniper.example/about","source_type":"company_site","date_found_on_page":"2025-09-01","entity_match_confidence":"high"},
+   {"claim":"Registered in 2014","category":"registration","source_url":"https://companies.example/records/834","source_type":"official_registry","date_found_on_page":"2014-03-07","entity_match_confidence":"high"},
+   {"claim":"A review mentions a late delivery","category":"review","source_url":"https://feedback.example/review/42","source_type":"review","date_found_on_page":null,"entity_match_confidence":"high"},
+   {"claim":"A forum post mentions a second brand","category":"other","source_url":"https://forum.example/discussion","source_type":"forum","date_found_on_page":null,"entity_match_confidence":"medium"}
+  ],
+  "new_leads":[{"url":"https://companies.example/groups/834","tag":"check_parent_company","reason":"Review the public parent-company filing."}],
+  "blocked_or_captcha":[{"url":"https://public.example/records/834","reason":"Sign-in required. Skipped."}]
+}

@@ -1,0 +1,224 @@
+import 'package:flutter/material.dart';
+import '../store.dart';
+import '../services/backend.dart';
+import '../core/dossier/models.dart';
+import 'common.dart';
+
+class Gate extends StatefulWidget {
+  final Store s;
+  const Gate(this.s, {super.key});
+  @override
+  State<Gate> createState() => _GateState();
+}
+
+class _GateState extends State<Gate> {
+  final a = TextEditingController(), b = TextEditingController();
+  bool register = false, agreed = false, setup = false;
+  DateTime? dob;
+  @override
+  void dispose() {
+    a.dispose();
+    b.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.s;
+    if (s.role == 'boot')
+      return const Center(child: CircularProgressIndicator());
+    final first = s.role == 'setup' || setup;
+    return feed([
+      const SizedBox(height: 24),
+      Row(
+        children: [mark(), const SizedBox(width: 12), title('Tracefile', 25)],
+      ),
+      const SizedBox(height: 36),
+      if (first) ...[
+        over('Corporate research'),
+        small,
+        title('Connect your workspace', 31),
+        small,
+        note(
+          'Use the Supabase project running Tracefile’s access rules. Only a public project key belongs here.',
+        ),
+        gap,
+        box([
+          field(
+            a,
+            'Supabase project URL',
+            hint: 'https://project.supabase.co',
+            type: TextInputType.url,
+          ),
+          gap,
+          field(b, 'Publishable key', password: true),
+          gap,
+          act(
+            'Connect',
+            Icons.link,
+            () => s.run(() async {
+              await s.api.setup(a.text, b.text);
+              a.clear();
+              b.clear();
+              if (mounted) setState(() => setup = false);
+              s.role = 'login';
+            }),
+            prominent: true,
+          ),
+        ]),
+        gap,
+        box([
+          over('Interactive preview', violet),
+          small,
+          title('Explore a sample dossier'),
+          small,
+          note(
+            'Fictional records, scores and sources. No account or network access needed.',
+          ),
+          gap,
+          act('View sample', Icons.play_circle_outline, () => s.run(s.demo)),
+        ], accent: violet),
+        if (setup)
+          TextButton(
+            onPressed: () => setState(() {
+              a.clear();
+              b.clear();
+              setup = false;
+            }),
+            child: const Text('Back to sign in'),
+          ),
+      ] else if (s.role == 'login') ...[
+        over('Secure workspace'),
+        small,
+        title(register ? 'Create account' : 'Welcome back', 32),
+        gap,
+        field(a, 'Email', type: TextInputType.emailAddress),
+        gap,
+        field(b, 'Password', password: true, hint: '8 characters or more'),
+        gap,
+        act(
+          register ? 'Sign up' : 'Sign in',
+          Icons.arrow_forward,
+          () => s.run(() => s.signIn(a.text, b.text, register)),
+          prominent: true,
+        ),
+        TextButton(
+          onPressed: () => setState(() {
+            register = !register;
+            b.clear();
+          }),
+          child: Text(
+            register ? 'Have an account? Sign in' : 'New here? Sign up',
+          ),
+        ),
+        note(s.api.base),
+        TextButton(
+          onPressed: () => setState(() {
+            a.clear();
+            b.clear();
+            setup = true;
+          }),
+          child: const Text('Change workspace'),
+        ),
+      ] else if (s.role == 'apply') ...[
+        over('Waitlist'),
+        small,
+        title('Request access', 30),
+        small,
+        note(
+          'Applications are for adults only. The workspace administrator can review these details.',
+        ),
+        gap,
+        box([
+          note('Verified email'),
+          Text(s.api.email),
+          gap,
+          field(a, 'Full name', limit: 100),
+          gap,
+          field(b, 'Reason for access', lines: 3, limit: 600),
+          gap,
+          act(
+            dob == null ? 'Date of birth' : dateOnly(dob!),
+            Icons.calendar_today_outlined,
+            () async {
+              final now = DateTime.now();
+              final v = await showDatePicker(
+                context: context,
+                initialDate: dob ?? DateTime(now.year - 18, now.month, now.day),
+                firstDate: DateTime(1900),
+                lastDate: now,
+              );
+              if (v != null && mounted) setState(() => dob = v);
+            },
+          ),
+          if (dob != null && !isAdult(dob!, DateTime.now()))
+            note('You must be at least 18.', red),
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            value: agreed,
+            onChanged: (v) => setState(() => agreed = v ?? false),
+            title: const Text('I confirm I am 18 or older.'),
+          ),
+          act(
+            'Join waitlist',
+            Icons.send_outlined,
+            agreed && dob != null && isAdult(dob!, DateTime.now())
+                ? () => s.run(() => s.apply(a.text, b.text, dob, agreed))
+                : null,
+            prominent: true,
+          ),
+        ]),
+        TextButton(
+          onPressed: () => s.run(s.leave),
+          child: const Text('Sign out'),
+        ),
+      ] else ...[
+        box([
+          over('Access status'),
+          gap,
+          title(
+            const {
+                  'pending': 'Waitlist pending',
+                  'rejected': 'Application declined',
+                  'unverified': 'Verify your email',
+                  'unconfigured': 'Setup incomplete',
+                }[s.role] ??
+                'Unable to open workspace',
+          ),
+          small,
+          note(
+            const {
+                  'pending':
+                      'Your application is awaiting review. Refresh to check your access.',
+                  'rejected':
+                      'The workspace administrator declined this application.',
+                  'unverified': 'Follow the link in your confirmation email.',
+                  'unconfigured':
+                      'The database needs its private workspace configuration.',
+                }[s.role] ??
+                'Check your connection and retry.',
+          ),
+          gap,
+          act(
+            'Refresh status',
+            Icons.refresh,
+            () => s.run(s.role == 'error' ? s.init : () => s.refresh()),
+            prominent: true,
+          ),
+          TextButton(
+            onPressed: () => s.run(s.leave),
+            child: const Text('Sign out'),
+          ),
+        ]),
+      ],
+      gap,
+      note(scope),
+      small,
+      TextButton.icon(
+        onPressed: () => showGuide(context, s),
+        icon: const Icon(Icons.menu_book_outlined),
+        label: const Text('Muse instructions'),
+      ),
+    ]);
+  }
+}

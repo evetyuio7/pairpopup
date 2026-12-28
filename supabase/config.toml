@@ -1,0 +1,3 @@
+project_id = "tracefile"
+[functions.trace-worker]
+verify_jwt = false

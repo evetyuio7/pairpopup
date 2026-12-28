@@ -1,0 +1,18 @@
+name: tracefile
+description: Private workbench for reviewing public corporate sources.
+publish_to: none
+version: 1.0.0+1
+environment:
+  sdk: '>=3.10.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/muse.md
+    - assets/public_suffix_list.dat
+    - assets/example.json
