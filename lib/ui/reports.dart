@@ -65,7 +65,12 @@ class _LibraryState extends State<Library> {
                 i.taskId,
                 label(i.status),
                 dateOnly(i.updatedAt.toLocal()),
-                ...i.facts.map((f) => f.claim),
+                i.objective,
+                ...i.facts.expand(
+                  (f) => [f.claim, f.sourceUrl, f.category, f.sourceType],
+                ),
+                ...i.leads.expand((l) => [l.reason, l.url]),
+                ...i.blockedUrls.expand((u) => [u.url, u.reason]),
               ].join(' ').toLowerCase().contains(q.toLowerCase().trim()),
         )
         .toList();
@@ -158,7 +163,20 @@ class _LibraryState extends State<Library> {
                       actions([
                         pill('.json'),
                         pill('.md'),
-                        note(s.sample ? 'Preview' : 'Offline ready', mint),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              s.sample
+                                  ? Icons.visibility_outlined
+                                  : Icons.offline_pin_outlined,
+                              size: 16,
+                              color: mint,
+                            ),
+                            const SizedBox(width: 5),
+                            note(s.sample ? 'Preview' : 'Offline ready', mint),
+                          ],
+                        ),
                       ]),
                     ], tap: () => showDetails(context, s, i));
                   },
@@ -345,6 +363,11 @@ class _DetailState extends State<Detail> {
               ]),
               if (f.dateFoundOnPage != null) note(dateOnly(f.dateFoundOnPage!)),
               source(f.sourceUrl),
+              if (f.conflictsWith.isNotEmpty) ...[
+                small,
+                note('Conflicting statements', red),
+                for (final other in f.conflictsWith) note(other),
+              ],
             ]),
             small,
           ],

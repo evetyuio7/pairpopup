@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../core/dossier/models.dart';
 import '../services/backend.dart';
+import '../services/muse_bridge.dart';
 import '../store.dart';
 import 'common.dart';
 import 'reports.dart';
@@ -163,6 +164,12 @@ class Home extends StatelessWidget {
           'Round ${i.rounds}/${i.maxRounds}    ·    Depth ${i.depth}/${i.maxDepth}    ·    ${i.seenUrls.length} URLs',
         ),
         if (i.delivery.isNotEmpty) ...[small, note(i.delivery, mint)],
+        if (waiting) ...[
+          small,
+          note(
+            'Awaiting a reply for depth ${i.depth}. Import the matching response to continue.',
+          ),
+        ],
         small,
         SelectableText(
           i.taskId,
@@ -180,7 +187,7 @@ class Home extends StatelessWidget {
         if (s.live && waiting) ...[
           gap,
           note(
-            'Paste a JSON reply or open the saved response file. Confirm that the task ID and depth match.',
+            'Paste JSON or choose a reply file. The task ID and depth are checked before saving.',
           ),
           gap,
           act(
@@ -310,7 +317,9 @@ class Home extends StatelessWidget {
           ),
           small,
           note(i.delivery.isEmpty ? 'Not sent' : i.delivery),
-          if (i.waiting) note('To ${s.worker}'),
+          if (i.waiting && s.worker.isNotEmpty) note('To ${s.worker}'),
+          small,
+          note('${i.taskId}  ·  ${dateOnly(i.updatedAt.toLocal())}'),
         ], tap: () => s.open(i.taskId)),
         gap,
       ],
@@ -543,10 +552,32 @@ Future<void> sendOptions(BuildContext context, Store s) async {
           title('Task email'),
           gap,
           SelectableText(s.worker),
+          small,
+          SelectableText(
+            MuseBridge.subject(i),
+            style: const TextStyle(
+              fontFamily: 'monospace',
+              fontSize: 12,
+              color: mint,
+            ),
+          ),
+          small,
           note('${i.targetName} · ${i.objective}'),
           small,
           note(
             'Shares the brief, source leads and all seen URLs with Muse. Copy and Open Mail start a waiting round. Send the message manually. Reopening the same draft costs no round.',
+          ),
+          gap,
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('Review outgoing JSON'),
+            children: [
+              SelectableText(
+                pretty.convert(MuseBridge.job(i)),
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+              ),
+              gap,
+            ],
           ),
           gap,
           if (!i.waiting) ...[
@@ -571,14 +602,14 @@ Future<void> sendOptions(BuildContext context, Store s) async {
 Future<void> importReply(BuildContext context, Store s) async {
   final data = await Navigator.push<String>(
     context,
-    MaterialPageRoute(builder: (_) => ImportPage(s.selected!.taskId)),
+    MaterialPageRoute(builder: (_) => ImportPage(s.selected!)),
   );
   if (data != null) await s.run(() => s.importReply(data));
 }
 
 class ImportPage extends StatefulWidget {
-  final String id;
-  const ImportPage(this.id, {super.key});
+  final Investigation task;
+  const ImportPage(this.task, {super.key});
   @override
   State<ImportPage> createState() => _ImportState();
 }
@@ -597,14 +628,17 @@ class _ImportState extends State<ImportPage> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Import reply')),
     body: feed([
-      over(widget.id),
+      over('${widget.task.taskId}   /   depth ${widget.task.depth}'),
       gap,
       act('Choose JSON file', Icons.file_open_outlined, () async {
         try {
           final data = await Device.action('import');
           if (data != null && mounted) {
             text.text = data;
-            setState(() => confirmed = false);
+            setState(() {
+              confirmed = false;
+              error = '';
+            });
           }
         } catch (e) {
           if (mounted) setState(() => error = friendly(e));
@@ -618,7 +652,11 @@ class _ImportState extends State<ImportPage> {
         enableSuggestions: false,
         style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
         onChanged: (_) {
-          if (confirmed) setState(() => confirmed = false);
+          if (confirmed || error.isNotEmpty)
+            setState(() {
+              confirmed = false;
+              error = '';
+            });
         },
         decoration: const InputDecoration(
           hintText: 'Paste the full JSON reply here',
@@ -636,7 +674,16 @@ class _ImportState extends State<ImportPage> {
       act(
         'Validate and score',
         Icons.fact_check_outlined,
-        confirmed ? () => Navigator.pop(context, text.text) : null,
+        confirmed
+            ? () {
+                try {
+                  MuseResponseParser.merge(widget.task, text.text);
+                  Navigator.pop(context, text.text);
+                } catch (e) {
+                  setState(() => error = friendly(e));
+                }
+              }
+            : null,
         prominent: true,
       ),
     ]),

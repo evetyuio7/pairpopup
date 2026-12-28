@@ -58,7 +58,14 @@ class MuseResponseParser {
       'This task is not waiting for a reply.',
     );
     require(utf8.encode(payload).length <= 512000, 'The reply exceeds 500 KB.');
-    final m = object(jsonDecode(payload));
+    final Json m;
+    try {
+      m = object(jsonDecode(payload));
+    } on FormatException {
+      throw const FormatException(
+        'Expected a single JSON object. Remove any message text or code fences around the reply.',
+      );
+    }
     keys(m, [
       'task_id',
       'depth',

@@ -10,7 +10,8 @@ import 'services/backend.dart';
 import 'services/muse_bridge.dart';
 
 class Store extends ChangeNotifier {
-  final Backend api = Backend();
+  Store({Backend? backend}) : api = backend ?? Backend();
+  final Backend api;
   String role = 'boot',
       worker = '',
       error = '',
@@ -39,6 +40,16 @@ class Store extends ChangeNotifier {
       await fn();
       return true;
     } catch (e) {
+      if (e is ApiError &&
+          (e.status == 401 || e.status == 403) &&
+          api.id.isNotEmpty &&
+          (live || offline || role == 'verify_age')) {
+        try {
+          await leave();
+        } catch (_) {
+          clearAccess();
+        }
+      }
       error = friendly(e);
       if (role == 'boot') role = 'error';
       return false;
@@ -110,6 +121,7 @@ class Store extends ChangeNotifier {
     final next = pick(info['role'], [
       'admin',
       'approved',
+      'verify_age',
       'pending',
       'rejected',
       'unverified',
@@ -122,11 +134,8 @@ class Store extends ChangeNotifier {
       await Device.save('offline/$who', {'enabled': true});
       ai = (await Device.read('settings/$who'))['ai'] == true;
     } else {
+      clearAccess();
       await Device.save('offline/$who', null);
-      cases = [];
-      active = '';
-      applicants = [];
-      worker = '';
     }
     role = next;
     tab = 0;
@@ -144,10 +153,18 @@ class Store extends ChangeNotifier {
   }
 
   Future<void> leave() async {
-    if (!sample && api.id.isNotEmpty) {
-      await Device.save('offline/$owner', null);
-      await api.logout();
+    final signOut = !sample && api.id.isNotEmpty;
+    clearAccess();
+    if (signOut) {
+      try {
+        await Device.save('offline/$owner', null);
+      } finally {
+        await api.logout();
+      }
     }
+  }
+
+  void clearAccess() {
     cases = [];
     active = '';
     worker = '';
@@ -155,6 +172,16 @@ class Store extends ChangeNotifier {
     ai = false;
     tab = 0;
     role = api.configured ? 'login' : 'setup';
+  }
+
+  Future<void> verifyLive() async {
+    require(live, 'Confirm access before making changes.');
+    final info = object(await api.rpc('access'));
+    if (info['role'] != role || info['worker'] != worker) {
+      clearAccess();
+      await Device.save('offline/$owner', null);
+      throw const FormatException('Access changed. Please sign in again.');
+    }
   }
 
   Future<void> demo() async {
@@ -186,6 +213,15 @@ class Store extends ChangeNotifier {
       dob != null && isAdult(dob, DateTime.now()) && attested,
       'Applicants must be 18 or older and confirm their age.',
     );
+    if (role == 'verify_age') {
+      await api.rpc('verify_age', {
+        'dob': dateOnly(dob!),
+        'attested': attested,
+      });
+      await refresh();
+      return;
+    }
+    require(role == 'apply', 'Review your access status first.');
     require(
       name.trim().length >= 2 && reason.trim().length >= 5,
       'Enter your full name and reason for applying.',
@@ -201,11 +237,14 @@ class Store extends ChangeNotifier {
 
   Future<void> fetchApplicants() async {
     require(admin, 'Admin only.');
+    applicants = [];
+    await verifyLive();
     applicants = array(await api.rpc('applicants'), object);
   }
 
   Future<void> decide(String id, String value) async {
     require(admin, 'Admin only.');
+    await verifyLive();
     await api.rpc('decide', {'applicant': id, 'decision': value});
     await fetchApplicants();
   }
@@ -235,6 +274,7 @@ class Store extends ChangeNotifier {
     String country,
     String objective,
   ) async {
+    await verifyLive();
     final target = str(name, 120), region = str(country, 80);
     require(
       RegExp(r"^[\p{L}\p{N} &().,'’+-]+$", unicode: true).hasMatch(target) &&
@@ -264,6 +304,7 @@ class Store extends ChangeNotifier {
       live && (i.canSend || i.waiting),
       'This investigation cannot start another round.',
     );
+    await verifyLive();
     final job = MuseBridge.job(i);
     final text = pretty.convert(job), subject = MuseBridge.subject(i);
     if (mode == 'api') {
@@ -297,6 +338,7 @@ class Store extends ChangeNotifier {
 
   Future<void> importReply(String raw) async {
     require(live, 'A verified session is required.');
+    await verifyLive();
     final i = MuseResponseParser.merge(selected!, raw);
     await save(i);
     notifyListeners();
@@ -327,6 +369,7 @@ class Store extends ChangeNotifier {
   }
 
   Future<void> finish(bool blocked) async {
+    await verifyLive();
     final i = selected!.copy();
     i.status = blocked ? 'blocked' : 'completed';
     i.delivery = '';

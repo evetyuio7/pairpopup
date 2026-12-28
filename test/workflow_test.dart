@@ -1,0 +1,191 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tracefile/store.dart';
+import 'package:tracefile/services/backend.dart';
+import 'package:tracefile/core/dossier/models.dart';
+
+class TestApi extends Backend {
+  TestApi() {
+    base = 'https://workspace.supabase.co';
+    key = 'sb_publishable_test_only_not_a_key';
+    session = {
+      'user': {'id': 'member', 'email': 'member@example.org'},
+    };
+  }
+  String access = 'approved';
+  bool disconnected = false;
+  bool providerAvailable = true;
+  final jobs = <Json>[];
+  final rpcCalls = <String>[];
+  @override
+  Future<dynamic> rpc(String name, [Json params = const {}]) async {
+    if (disconnected) throw const SocketException('offline');
+    rpcCalls.add(name);
+    if (name == 'access')
+      return {'role': access, 'worker': 'worker@example.org'};
+    throw StateError('Unexpected RPC');
+  }
+
+  @override
+  Future<Json> worker(Json body) async {
+    if (!providerAvailable) throw ApiError(503, 'Offline provider');
+    jobs.add(body);
+    if (body['action'] == 'summary')
+      return {
+        'indexes': [0],
+      };
+    return {'accepted': true};
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final files = <String, String>{};
+  final operations = <MethodCall>[];
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  final sample = File('assets/example.json').readAsStringSync();
+  late TestApi api;
+  late Store s;
+  setUp(() async {
+    files.clear();
+    operations.clear();
+    messenger.setMockMethodCallHandler(Device.channel, (call) async {
+      operations.add(call);
+      final data = call.arguments as Map;
+      if (call.method == 'load') return files[data['id']];
+      if (call.method == 'save') {
+        final key = data['id'] as String;
+        if (data['data'] == null) {
+          files.remove(key);
+        } else {
+          files[key] = data['data'];
+        }
+      }
+      return null;
+    });
+    api = TestApi();
+    s = Store(backend: api);
+    await s.refresh();
+  });
+  tearDown(() => messenger.setMockMethodCallHandler(Device.channel, null));
+  Future<void> draft() =>
+      s.draft('Juniper Atlas Ltd', 'juniper.example', 'Japan', purposes.first);
+  test(
+    'email, response, offline reopening, export, account isolation and sign out',
+    () async {
+      await draft();
+      final id = s.selected!.taskId;
+      await s.dispatch('mail');
+      final mail = operations.firstWhere((c) => c.method == 'mail').arguments;
+      expect(mail['subject'], '[INVESTIGATE #$id]');
+      expect(mail['to'], 'worker@example.org');
+      expect(jsonDecode(mail['text'])['depth'], 1);
+      await s.dispatch('mail');
+      expect(s.selected!.rounds, 1);
+      await s.importReply(sample.replaceFirst('INV-DEMO', id));
+      expect(s.selected!.status, 'ready_for_summary');
+      final snapshot = jsonDecode(files['files/${s.owner}']!);
+      expect(snapshot.keys, unorderedEquals(['$id.json', '$id.md']));
+      expect(snapshot['$id.md'], contains('Registered in 2014'));
+      await s.finish(false);
+      api.disconnected = true;
+      final cached = Store(backend: api);
+      await cached.refresh(allowOffline: true);
+      expect(cached.offline, isTrue);
+      expect(cached.selected!.status, 'completed');
+      await cached.exportFile(cached.selected!, true, false);
+      expect(operations.last.method, 'export');
+      expect(operations.last.arguments['name'], '$id.md');
+      await cached.exportFile(cached.selected!, false, true);
+      expect(operations.last.method, 'share');
+      expect(jsonDecode(operations.last.arguments['text'])['task_id'], id);
+      await expectLater(cached.dispatch('mail'), throwsFormatException);
+      api.session['user']['id'] = 'another';
+      final other = Store(backend: api);
+      await expectLater(
+        other.refresh(allowOffline: true),
+        throwsA(isA<SocketException>()),
+      );
+      expect(other.cases, isEmpty);
+      api.disconnected = false;
+      await other.refresh();
+      expect(other.cases, isEmpty);
+    },
+  );
+  test(
+    'provider failure keeps draft, successful dispatch and extractive summary',
+    () async {
+      await draft();
+      api.providerAvailable = false;
+      expect(await s.run(() => s.dispatch('api')), isFalse);
+      expect(s.selected!.rounds, 0);
+      api.providerAvailable = true;
+      await s.dispatch('api');
+      expect(api.jobs.single['job']['task_id'], s.active);
+      await s.setAi(true);
+      await s.importReply(sample.replaceFirst('INV-DEMO', s.active));
+      expect(api.jobs.last['claims'], [
+        'Juniper Atlas Ltd',
+        'Registered in 2014',
+      ]);
+      expect(s.selected!.summaryKind, 'Gemini · extractive');
+      expect(s.selected!.summary, ['Juniper Atlas Ltd']);
+      await s.dispatch('api');
+      expect(api.jobs.last['job']['seen_urls'], s.selected!.seenUrls);
+      api.providerAvailable = false;
+      await s.importReply(
+        sample
+            .replaceFirst('INV-DEMO', s.active)
+            .replaceFirst('"depth":1', '"depth":2'),
+      );
+      expect(s.selected!.summaryKind, 'On-device TextRank');
+      expect(s.selected!.summary.length, 2);
+    },
+  );
+  test('revoked session loses offline permission before sending', () async {
+    await draft();
+    final owner = s.owner;
+    api.access = 'rejected';
+    expect(await s.run(() => s.dispatch('mail')), isFalse);
+    expect(s.live, isFalse);
+    expect(s.cases, isEmpty);
+    expect(files.containsKey('offline/$owner'), isFalse);
+    expect(operations.any((m) => m.method == 'mail'), isFalse);
+  });
+  test('age verification cannot be skipped on the owner flow', () async {
+    api.access = 'verify_age';
+    await s.refresh();
+    expect(s.admin, isFalse);
+    await expectLater(
+      s.apply('', '', DateTime.now(), true),
+      throwsFormatException,
+    );
+    await expectLater(
+      s.apply('', '', DateTime(1980), false),
+      throwsFormatException,
+    );
+    await expectLater(s.fetchApplicants(), throwsFormatException);
+    expect(api.rpcCalls.every((n) => n == 'access'), isTrue);
+  });
+  test('client will not persist privileged credentials', () {
+    expect(
+      () => api.validate(api.base, 'sb_secret_this_is_invalid'),
+      throwsFormatException,
+    );
+    String token(String role) =>
+        'stub.${base64Url.encode(utf8.encode(jsonEncode({'role': role})))}.stub';
+    expect(
+      () => api.validate(api.base, token('service_role')),
+      throwsFormatException,
+    );
+    expect(() => api.validate(api.base, token('anon')), returnsNormally);
+    expect(
+      () => api.validate('http://example.org', api.key),
+      throwsFormatException,
+    );
+  });
+}

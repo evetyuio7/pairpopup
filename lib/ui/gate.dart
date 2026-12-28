@@ -27,6 +27,7 @@ class _GateState extends State<Gate> {
     final s = widget.s;
     if (s.role == 'boot')
       return const Center(child: CircularProgressIndicator());
+    final ownerCheck = s.role == 'verify_age';
     final first = s.role == 'setup' || setup;
     return feed([
       const SizedBox(height: 24),
@@ -90,18 +91,23 @@ class _GateState extends State<Gate> {
       ] else if (s.role == 'login') ...[
         over('Secure workspace'),
         small,
+        note('Verified email and age 18+ required for workspace access.'),
+        small,
         title(register ? 'Create account' : 'Welcome back', 32),
         gap,
         field(a, 'Email', type: TextInputType.emailAddress),
         gap,
         field(b, 'Password', password: true, hint: '8 characters or more'),
         gap,
-        act(
-          register ? 'Sign up' : 'Sign in',
-          Icons.arrow_forward,
-          () => s.run(() => s.signIn(a.text, b.text, register)),
-          prominent: true,
-        ),
+        act(register ? 'Sign up' : 'Sign in', Icons.arrow_forward, () async {
+          final ok = await s.run(() => s.signIn(a.text, b.text, register));
+          if (ok && mounted && register) {
+            setState(() {
+              register = false;
+              b.clear();
+            });
+          }
+        }, prominent: true),
         TextButton(
           onPressed: () => setState(() {
             register = !register;
@@ -111,6 +117,14 @@ class _GateState extends State<Gate> {
             register ? 'Have an account? Sign in' : 'New here? Sign up',
           ),
         ),
+        if (!register)
+          TextButton(
+            onPressed: () => s.run(() async {
+              await s.api.resend(a.text);
+              s.notice = 'If confirmation is pending, check your inbox.';
+            }),
+            child: const Text('Resend verification email'),
+          ),
         note(s.api.base),
         TextButton(
           onPressed: () => setState(() {
@@ -120,23 +134,27 @@ class _GateState extends State<Gate> {
           }),
           child: const Text('Change workspace'),
         ),
-      ] else if (s.role == 'apply') ...[
-        over('Waitlist'),
+      ] else if (s.role == 'apply' || ownerCheck) ...[
+        over(ownerCheck ? 'Owner verification' : 'Waitlist'),
         small,
-        title('Request access', 30),
+        title(ownerCheck ? 'Confirm your age' : 'Request access', 30),
         small,
         note(
-          'Applications are for adults only. The workspace administrator can review these details.',
+          ownerCheck
+              ? 'You must be at least 18 to administer this workspace. The server checks your birth date and records just the confirmation.'
+              : 'Applications are for adults only. Your verified email, date of birth, name and reason will be stored for administrator review.',
         ),
         gap,
         box([
           note('Verified email'),
           Text(s.api.email),
           gap,
-          field(a, 'Full name', limit: 100),
-          gap,
-          field(b, 'Reason for access', lines: 3, limit: 600),
-          gap,
+          if (!ownerCheck) ...[
+            field(a, 'Full name', limit: 100),
+            gap,
+            field(b, 'Reason for access', lines: 3, limit: 600),
+            gap,
+          ],
           act(
             dob == null ? 'Date of birth' : dateOnly(dob!),
             Icons.calendar_today_outlined,
@@ -144,7 +162,8 @@ class _GateState extends State<Gate> {
               final now = DateTime.now();
               final v = await showDatePicker(
                 context: context,
-                initialDate: dob ?? DateTime(now.year - 18, now.month, now.day),
+                initialDate: dob,
+                initialEntryMode: DatePickerEntryMode.input,
                 firstDate: DateTime(1900),
                 lastDate: now,
               );
@@ -160,7 +179,7 @@ class _GateState extends State<Gate> {
             title: const Text('I confirm I am 18 or older.'),
           ),
           act(
-            'Join waitlist',
+            ownerCheck ? 'Confirm eligibility' : 'Join waitlist',
             Icons.send_outlined,
             agreed && dob != null && isAdult(dob!, DateTime.now())
                 ? () => s.run(() => s.apply(a.text, b.text, dob, agreed))

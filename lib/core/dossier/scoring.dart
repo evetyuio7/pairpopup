@@ -63,10 +63,14 @@ class CredibilityScorer {
     final dt = fact.dateFoundOnPage;
     if (dt != null) {
       final date = DateTime.utc(dt.year, dt.month, dt.day);
-      if (!date.isAfter(today) &&
-          !date.isBefore(DateTime.utc(today.year - 2, today.month, today.day)))
-        total += 5;
-      if (date.isBefore(DateTime.utc(today.year - 5, today.month, today.day)) &&
+      DateTime yearsAgo(int years) {
+        final year = today.year - years;
+        final last = DateTime.utc(year, today.month + 1, 0).day;
+        return DateTime.utc(year, today.month, min(today.day, last));
+      }
+
+      if (!date.isAfter(today) && !date.isBefore(yearsAgo(2))) total += 5;
+      if (date.isBefore(yearsAgo(5)) &&
           fact.category != 'registration' &&
           !RegExp(
             r'\b(founded|founding|incorporated|established)\b',
@@ -151,14 +155,18 @@ class DossierExporter {
       ..writeln(
         '\nDepth ${i.depth}/${i.maxDepth} · Rounds ${i.rounds}/${i.maxRounds}\n\n## Executive summary\n',
       );
-    for (final s in i.summary) {
-      final f = i.ranked.firstWhere((f) => f.conclusion && f.claim == s);
+    final eligible = i.ranked.where((f) => f.conclusion).toList();
+    final conclusions = i.summary
+        .where((s) => eligible.any((f) => f.claim == s))
+        .toSet();
+    for (final s in conclusions) {
+      final f = eligible.firstWhere((f) => f.claim == s);
       b.writeln('- **${f.status}** · ${escape(s)} ${link(f.sourceUrl)}');
     }
-    if (i.summary.isEmpty)
+    if (conclusions.isEmpty)
       b.writeln('No claims meet the conclusion threshold.');
     b.writeln(
-      '\nScores reflect source evidence, not independent proof. Reviews and complaints are attributed claims.\n\n## Credibility\n\n|Score|Status|Claim|Type|Match|Date|Source|\n|---:|---|---|---|---|---|---|',
+      '\nScores follow a source rubric. Verify the underlying records independently. Reviews and complaints are attributed claims.\n\n## Credibility\n\n|Score|Status|Claim|Type|Match|Date|Source|\n|---:|---|---|---|---|---|---|',
     );
     for (final f in i.ranked) {
       b.writeln(

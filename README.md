@@ -4,9 +4,17 @@ An Android workspace for studying public corporate filings and source quality. P
 
 ## First launch
 
-The release supports a read-only fictional preview. A configured Supabase workspace is required for real data. An operator must deploy the database migration and provision one row in the private configuration table using a privileged SQL session. The row contains the verified administrator email and the fixed Muse destination. Real addresses stay out of Git. Use a dedicated project with email confirmations enabled. A deployment with no configuration grants nobody admin access.
+The release supports a read-only fictional preview. A configured Supabase workspace is required for real data. An operator must deploy the database migration and provision one row in the private configuration table using a privileged SQL session. The row contains the verified administrator email and the fixed Muse destination. Real addresses stay out of Git. Use a dedicated project with email confirmations enabled. A deployment with no configuration grants nobody admin access. Keep the private schema out of exposed API schemas. For the first deployment, run the SQL file in the dashboard SQL editor, then run the following privately after replacing both example addresses. The optional private deployment script supplied to the workspace owner combines these operations.
 
-On the device, enter the project HTTPS URL and its publishable key, then sign up, verify email and sign in. A verified email matching the private record receives administrator access. Other users submit an application as adults. The database checks age and attestation and guards review functions. Self-attestation is not identity verification. Evaluate privacy, consent and retention requirements before collecting real dates of birth.
+```sql
+insert into tracefile_private.config(singleton, admin_email, worker_email)
+values(true, 'owner@example.org', 'worker@example.org')
+on conflict (singleton) do nothing;
+```
+
+Version 1.1 requires the 1.1 SQL bootstrap. Reapply it when upgrading from 1.0. It preserves existing configuration and applications. It adds live session checks and an owner declaration. For external signups, configure a verified email sender in Supabase Auth. Keep email confirmation enabled. Sign up with a password you choose on the device. No shared credentials are created.
+
+On the device, enter the project HTTPS URL and its publishable key, then sign up, verify email and sign in. The verified owner email must complete the server-side 18+ declaration before it receives administrator access. The server stores the confirmation time for the owner. Other users submit an adult waitlist application. The database checks age and attestation and guards review functions. Self-attestation is not identity verification. Evaluate privacy, consent and retention requirements before collecting real dates of birth.
 
 ## Workflow
 
@@ -30,8 +38,8 @@ Verification is a rubric label, not proof. Review classification and domain inde
 
 ## Build
 
-Flutter 3.38.9, Java 17, Android 36, minimum Android 8.0. Run `flutter pub get`, `flutter analyze`, `flutter test` and `flutter build apk --release`. The workflow runs on main and tracefile-muse. Download Tracefile-release-apk under Actions. Without signing secrets the CI job generates an ephemeral key. Configure TRACEFILE_KEYSTORE_B64, TRACEFILE_STORE_PASSWORD, TRACEFILE_ALIAS and TRACEFILE_KEY_PASSWORD for repeatable signing. Local release builds without signing configuration use the developer debug key. Optional repository variables TRACEFILE_SUPABASE_URL and TRACEFILE_PUBLISHABLE_KEY preconfigure the public endpoint.
+Flutter 3.38.9, Java 17, Android 36, minimum Android 8.0. Run `flutter pub get`, `flutter analyze`, `flutter test` and `flutter build apk --release`. The workflow runs on main and tracefile-muse. Download Tracefile-release-apk under Actions. Without signing secrets the CI job generates an ephemeral key. Configure TRACEFILE_KEYSTORE_B64, TRACEFILE_STORE_PASSWORD, TRACEFILE_ALIAS and TRACEFILE_KEY_PASSWORD for repeatable signing. Local release builds without signing configuration use the developer debug key. Android requires the same certificate for an in-place upgrade. Back up your reports before changing installations. Uninstalling destroys the private vault. Optional repository variables TRACEFILE_SUPABASE_URL and TRACEFILE_PUBLISHABLE_KEY preconfigure the public endpoint.
 
-The SQL permission tests run in an isolated PostgreSQL-compatible database using @electric-sql/pglite 0.3.14 and Node. Run `node supabase/tests/access.mjs` with that dependency available. Run `deno test supabase/functions/trace-worker/index_test.ts` to test the edge request guards. Neither test sends email.
+The SQL permission tests run in an isolated PostgreSQL-compatible database using @electric-sql/pglite 0.3.14 and Node. Run `node supabase/tests/access.mjs` with that dependency available. Run `deno test --allow-env supabase/functions/trace-worker/index_test.ts` to test the edge request guards. These checks use local data and mock provider calls. The workflow runs both before assembling the release. No test sends email.
 
 The domain suffix data in assets/public_suffix_list.dat comes from the Public Suffix List at https://publicsuffix.org/list/public_suffix_list.dat, distributed under MPL 2.0.

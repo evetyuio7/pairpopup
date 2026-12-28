@@ -25,6 +25,14 @@ jobs:
           flutter-version: '3.38.9'
           channel: stable
           cache: true
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: 'v2.2.7'
+      - name: Check database permissions and provider contracts
+        run: |
+          npm install --prefix supabase/tests --no-audit --no-fund --ignore-scripts --no-save --package-lock=false @electric-sql/pglite@0.3.14
+          node supabase/tests/access.mjs
+          deno test --allow-env supabase/functions/trace-worker/index_test.ts
       - name: Check Android SDK
         shell: bash
         run: |
@@ -71,9 +79,9 @@ jobs:
           fi
           flutter build apk --release "${opts[@]}"
           mkdir -p dist
-          cp build/app/outputs/flutter-apk/app-release.apk dist/Tracefile-1.0.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/Tracefile-1.0.apk
-          (cd dist && sha256sum Tracefile-1.0.apk > SHA256SUMS)
+          cp build/app/outputs/flutter-apk/app-release.apk dist/Tracefile-1.1.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/Tracefile-1.1.apk
+          (cd dist && sha256sum Tracefile-1.1.apk > SHA256SUMS)
           cp assets/muse.md dist/Muse-Instructions.md
       - uses: actions/upload-artifact@v4
         with:

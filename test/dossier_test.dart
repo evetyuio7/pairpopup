@@ -189,4 +189,42 @@ void main() {
     expect(isAdult(DateTime(2008, 12, 29), now), isFalse);
     expect(isAdult(DateTime(2027), now), isFalse);
   });
+
+  test('leap-day recency is calculated by calendar year', () {
+    final f = fact('sample.example', date: DateTime.utc(2022, 2, 28));
+    expect(
+      CredibilityScorer.score(f, [
+        f,
+      ], asOf: DateTime.utc(2024, 2, 29)).credibilityScore,
+      70,
+    );
+  });
+  test('export omits stale conclusions that no longer qualify', () {
+    final i = demo();
+    i.facts.add(
+      fact('source.example', source: 'forum').scored(10, 'contradicted'),
+    );
+    i.summary = ['Atlas', 'Unknown'];
+    final out = DossierExporter.toMarkdown(i);
+    final section = out
+        .split('## Executive summary')
+        .last
+        .split('## Credibility')
+        .first;
+    expect(section, contains('No claims meet'));
+    expect(section, isNot(contains('Atlas')));
+  });
+  test('worker instruction example remains valid', () {
+    final json = File('assets/muse.md')
+        .readAsStringSync()
+        .split('Example reply for a fictional company')
+        .last
+        .trim();
+    final i = MuseResponseParser.merge(
+      MuseBridge.sent(demo(), 'mail'),
+      json,
+      now: now,
+    );
+    expect(i.facts.single.credibilityScore, 70);
+  });
 }

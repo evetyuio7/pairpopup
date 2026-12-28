@@ -95,7 +95,7 @@ class Backend {
     final next = Backend()
       ..base = url
       ..key = token;
-    await next.request('/auth/v1/settings', null, auth: false);
+    await next.verifySettings();
     await Device.save('config', {'url': url, 'key': token});
     base = url;
     key = token;
@@ -136,6 +136,10 @@ class Backend {
         return request(path, body, retry: false);
       }
       if (code < 200 || code >= 300) {
+        if (path.contains('grant_type=refresh_token') &&
+            (code == 400 || code == 401 || code == 403)) {
+          throw ApiError(401, 'Your session ended. Sign in again.');
+        }
         final String msg;
         if (code == 429) {
           msg = 'Too many requests. Please wait and retry.';
@@ -169,11 +173,30 @@ class Backend {
     session = data;
   }
 
+  Future<void> verifySettings() async {
+    final settings = object(
+      await request('/auth/v1/settings', null, auth: false),
+    );
+    require(
+      settings['mailer_autoconfirm'] == false,
+      'Enable email confirmation in Supabase Auth before connecting.',
+    );
+  }
+
+  Future<void> resend(String email) async {
+    require(email.trim().contains('@'), 'Enter your email address.');
+    await request('/auth/v1/resend', {
+      'type': 'signup',
+      'email': email.trim(),
+    }, auth: false);
+  }
+
   Future<bool> login(String mail, String pass, bool register) async {
     require(
       mail.contains('@') && pass.length >= 8,
       'Enter your email and a password with at least 8 characters.',
     );
+    await verifySettings();
     final data = object(
       await request(
         register ? '/auth/v1/signup' : '/auth/v1/token?grant_type=password',
