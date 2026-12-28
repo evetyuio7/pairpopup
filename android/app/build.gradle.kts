@@ -4,12 +4,16 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 val signingPath = System.getenv("TRACEFILE_SIGNING_FILE")
+val separateInstall = System.getenv("TRACEFILE_SEPARATE_INSTALL") == "true"
 android {
     namespace = "dev.tracefile.app"
     compileSdk = 36
     ndkVersion = "28.2.13676358"
     defaultConfig {
-        applicationId = "dev.tracefile.app"
+        // Per-run signing keys cannot update existing installations. Leave the
+        // original app and its encrypted files in place during testing.
+        applicationId = if (separateInstall) "dev.tracefile.app.v${flutter.versionCode}" else "dev.tracefile.app"
+        manifestPlaceholders["tracefileLabel"] = if (separateInstall) "Tracefile ${flutter.versionName}" else "Tracefile"
         minSdk = 26
         targetSdk = 36
         versionCode = flutter.versionCode

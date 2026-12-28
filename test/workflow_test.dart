@@ -15,7 +15,13 @@ class TestApi extends Backend {
       'user': {'id': 'member', 'email': 'member@example.org'},
     };
   }
-  String access = 'approved';
+  Object? access = 'approved';
+  int loginCalls = 0;
+  @override
+  Future<bool> login(String mail, String pass, bool register) async {
+    loginCalls++;
+    return true;
+  }
   bool disconnected = false;
   bool providerAvailable = true;
   final jobs = <Json>[];
@@ -187,5 +193,59 @@ void main() {
       () => api.validate('http://example.org', api.key),
       throwsFormatException,
     );
+  });
+  test('unknown statuses never reuse an old account or offline grant', () async {
+    for (final status in [null, 1, 'none', 'admin ', 'offline', 'sample']) {
+      api.access = status;
+      files['offline/${s.owner}'] = '{"enabled":true}';
+      expect(await s.run(() => s.refresh(allowOffline: true)), isFalse);
+      expect(s.role, 'access_error');
+      expect(s.error, isEmpty);
+      expect(s.live || s.offline || s.sample, isFalse);
+      expect(files.containsKey('offline/${s.owner}'), isFalse);
+    }
+  });
+
+  test('a successful login and a failed access lookup are separate', () async {
+    s.clearAccess();
+    api.disconnected = true;
+    expect(await s.run(() => s.signIn(api.email, 'test-only', false)), isFalse);
+    expect(s.role, 'check_failed');
+    expect(s.live || s.offline, isFalse);
+    api.disconnected = false;
+    api.access = 'pending';
+    expect(await s.run(() => s.refresh()), isTrue);
+    expect(s.role, 'pending');
+    expect(api.loginCalls, 1);
+  });
+
+  test('malformed status after login never becomes a dossier error', () async {
+    s.clearAccess();
+    api.access = 'unsupported';
+    expect(await s.run(() => s.signIn(api.email, 'test-only', false)), isFalse);
+    expect(s.role, 'access_error');
+    expect(s.error, isEmpty);
+    api.access = 'verify_age';
+    expect(await s.run(() => s.refresh()), isTrue);
+    expect(s.role, 'verify_age');
+    expect(s.live || s.offline || s.admin, isFalse);
+    expect(api.loginCalls, 1);
+  });
+
+  test('a damaged dossier is identified and not overwritten', () async {
+    await draft();
+    final file = 'files/${s.owner}';
+    final all = object(jsonDecode(files[file]!));
+    final name = '${s.active}.json';
+    final report = object(jsonDecode(all[name]))..['status'] = 'invalid';
+    all[name] = jsonEncode(report);
+    final original = jsonEncode(all);
+    files[file] = original;
+    expect(await s.run(() => s.refresh()), isFalse);
+    expect(s.role, 'vault_error');
+    expect(s.live || s.offline, isFalse);
+    expect(s.cases, isEmpty);
+    expect(files[file], original);
+    expect(s.error, isEmpty);
   });
 }

@@ -67,6 +67,7 @@ jobs:
             printf '%s' "$KEYSTORE" | base64 --decode > "$TRACEFILE_SIGNING_FILE"
           else
             echo '::warning::Using a per-build signing key. For in-place upgrades configure the signing secrets.'
+            export TRACEFILE_SEPARATE_INSTALL=true
             export TRACEFILE_STORE_PASSWORD="$(openssl rand -hex 32)"
             export TRACEFILE_ALIAS="tracefile"
             export TRACEFILE_KEY_PASSWORD="$TRACEFILE_STORE_PASSWORD"
@@ -79,9 +80,9 @@ jobs:
           fi
           flutter build apk --release "${opts[@]}"
           mkdir -p dist
-          cp build/app/outputs/flutter-apk/app-release.apk dist/Tracefile-1.1.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/Tracefile-1.1.apk
-          (cd dist && sha256sum Tracefile-1.1.apk > SHA256SUMS)
+          cp build/app/outputs/flutter-apk/app-release.apk dist/Tracefile-1.1.1.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/Tracefile-1.1.1.apk
+          (cd dist && sha256sum Tracefile-1.1.1.apk > SHA256SUMS)
           cp assets/muse.md dist/Muse-Instructions.md
       - uses: actions/upload-artifact@v4
         with:

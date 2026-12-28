@@ -27,6 +27,9 @@ class _GateState extends State<Gate> {
     final s = widget.s;
     if (s.role == 'boot')
       return const Center(child: CircularProgressIndicator());
+    if (s.role == 'checking') {
+      return const Center(child: Text('Checking workspace access…'));
+    }
     final ownerCheck = s.role == 'verify_age';
     final first = s.role == 'setup' || setup;
     return feed([
@@ -135,7 +138,7 @@ class _GateState extends State<Gate> {
           child: const Text('Change workspace'),
         ),
       ] else if (s.role == 'apply' || ownerCheck) ...[
-        over(ownerCheck ? 'Owner verification' : 'Waitlist'),
+        over(ownerCheck ? 'Signed in · Workspace locked' : 'Waitlist'),
         small,
         title(ownerCheck ? 'Confirm your age' : 'Request access', 30),
         small,
@@ -193,10 +196,14 @@ class _GateState extends State<Gate> {
         ),
       ] else ...[
         box([
-          over('Access status'),
+          over(s.api.email.isEmpty ? 'Access status' : 'Workspace locked'),
+          if (s.api.email.isNotEmpty) ...[small, Text(s.api.email)],
           gap,
           title(
             const {
+                  'check_failed': 'Workspace check interrupted',
+                  'access_error': 'Workspace status unavailable',
+                  'vault_error': 'Saved files unavailable',
                   'pending': 'Waitlist pending',
                   'rejected': 'Application declined',
                   'unverified': 'Verify your email',
@@ -207,6 +214,12 @@ class _GateState extends State<Gate> {
           small,
           note(
             const {
+                  'check_failed':
+                      'Tracefile could not finish checking your permissions. Refresh to check again without retyping your password.',
+                  'access_error':
+                      'Tracefile could not read the account status returned by the server. Your password is not the issue. Refresh to check again.',
+                  'vault_error':
+                      'Tracefile could not read the saved dossiers on this device. Your files have not been changed. Keep the app installed and do not clear its data.',
                   'pending':
                       'Your application is awaiting review. Refresh to check your access.',
                   'rejected':
@@ -219,7 +232,7 @@ class _GateState extends State<Gate> {
           ),
           gap,
           act(
-            'Refresh status',
+            s.role == 'vault_error' ? 'Retry reading files' : 'Refresh status',
             Icons.refresh,
             () => s.run(s.role == 'error' ? s.init : () => s.refresh()),
             prominent: true,

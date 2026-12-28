@@ -78,4 +78,24 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('locked state screens keep the password form closed', (tester) async {
+    final s = Store();
+    const screens = {
+      'access_error': 'Workspace status unavailable',
+      'check_failed': 'Workspace check interrupted',
+      'vault_error': 'Saved files unavailable',
+      'verify_age': 'Confirm your age',
+    };
+    for (final item in screens.entries) {
+      s.role = item.key;
+      await tester.pumpWidget(Tracefile(s));
+      s.changeTab(0);
+      await tester.pumpAndSettle();
+      expect(find.text(item.value), findsOneWidget);
+      expect(find.text('Password'), findsNothing);
+      expect(find.text('Admin'), findsNothing);
+      expect(find.text('Invalid category, status or tag.'), findsNothing);
+      expect(tester.takeException(), isNull);
+    }
+  });
 }

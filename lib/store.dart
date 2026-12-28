@@ -9,6 +9,18 @@ import 'core/dossier/scoring.dart';
 import 'services/backend.dart';
 import 'services/muse_bridge.dart';
 
+// Only these roles can come from the server. Never accept UI-only states
+// such as "offline" or "sample" from a remote response.
+const _serverRoles = <String>{
+  'admin', 'approved', 'verify_age', 'pending',
+  'rejected', 'unverified', 'unconfigured', 'apply',
+};
+
+class _WorkspaceIssue implements Exception {
+  final String screen;
+  const _WorkspaceIssue(this.screen);
+}
+
 class Store extends ChangeNotifier {
   Store({Backend? backend}) : api = backend ?? Backend();
   final Backend api;
@@ -39,7 +51,13 @@ class Store extends ChangeNotifier {
     try {
       await fn();
       return true;
+    } on _WorkspaceIssue catch (issue) {
+      // Gate shows a persistent, specific error instead of a password prompt.
+      clearAccess();
+      role = issue.screen;
+      return false;
     } catch (e) {
+      if (role == 'checking') role = 'check_failed';
       if (e is ApiError &&
           (e.status == 401 || e.status == 403) &&
           api.id.isNotEmpty &&
@@ -84,7 +102,10 @@ class Store extends ChangeNotifier {
       return;
     }
     role = 'login';
-    if (api.id.isNotEmpty) await refresh(allowOffline: true);
+    if (api.id.isNotEmpty) {
+      role = 'checking';
+      await refresh(allowOffline: true);
+    }
   }
 
   Future<void> signIn(String email, String pass, bool register) async {
@@ -92,7 +113,32 @@ class Store extends ChangeNotifier {
       notice = 'Check your email for the confirmation link, then sign in.';
       return;
     }
+    // The password step succeeded. Discard the login form now, even if the
+    // separate workspace check takes a while or the network drops.
+    clearAccess();
+    role = 'checking';
+    notifyListeners();
     await refresh();
+  }
+
+  Future<Json> _accessInfo() async {
+    try {
+      final info = object(await api.rpc('access'));
+      final status = info['role'];
+      if (status is! String || !_serverRoles.contains(status)) {
+        throw const FormatException('Unknown workspace role.');
+      }
+      if (status == 'admin' || status == 'approved') {
+        str(info['worker'], 200);
+      }
+      return info;
+    } on FormatException {
+      // Do not fall back to cached permissions on an invalid online reply.
+      clearAccess();
+      role = 'access_error';
+      await Device.save('offline/$owner', null);
+      throw const _WorkspaceIssue('access_error');
+    }
   }
 
   Future<void> refresh({bool allowOffline = false}) async {
@@ -103,7 +149,7 @@ class Store extends ChangeNotifier {
     final who = owner;
     Json info;
     try {
-      info = object(await api.rpc('access'));
+      info = await _accessInfo();
     } catch (e) {
       if ((e is IOException || e is TimeoutException) &&
           allowOffline &&
@@ -113,26 +159,23 @@ class Store extends ChangeNotifier {
         tab = 1;
         return;
       }
-      if (e is ApiError && e.status == 401) {
+      if (e is ApiError && (e.status == 401 || e.status == 403)) {
         await leave();
       }
       rethrow;
     }
-    final next = pick(info['role'], [
-      'admin',
-      'approved',
-      'verify_age',
-      'pending',
-      'rejected',
-      'unverified',
-      'unconfigured',
-      'apply',
-    ]);
+    final next = info['role'] as String;
     if (next == 'admin' || next == 'approved') {
       worker = str(info['worker'], 200);
       await loadCases();
-      await Device.save('offline/$who', {'enabled': true});
-      ai = (await Device.read('settings/$who'))['ai'] == true;
+      try {
+        ai = (await Device.read('settings/$who'))['ai'] == true;
+        await Device.save('offline/$who', {'enabled': true});
+      } on FormatException {
+        throw const _WorkspaceIssue('vault_error');
+      } on PlatformException {
+        throw const _WorkspaceIssue('vault_error');
+      }
     } else {
       clearAccess();
       await Device.save('offline/$who', null);
@@ -142,14 +185,24 @@ class Store extends ChangeNotifier {
   }
 
   Future<void> loadCases() async {
-    final data = await Device.read('files/$owner');
-    cases =
-        data.entries
-            .where((e) => e.key.endsWith('.json'))
-            .map((e) => Investigation.fromJson(object(jsonDecode(e.value))))
-            .toList()
-          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-    active = cases.firstOrNull?.taskId ?? '';
+    try {
+      final data = await Device.read('files/$owner');
+      // Decode the entire snapshot before exposing it. Never overwrite a file
+      // just because this version cannot interpret its fields.
+      final loaded = data.entries
+          .where((e) => e.key.endsWith('.json'))
+          .map((e) => Investigation.fromJson(object(jsonDecode(e.value))))
+          .toList()
+        ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+      cases = loaded;
+      active = cases.firstOrNull?.taskId ?? '';
+    } on FormatException {
+      throw const _WorkspaceIssue('vault_error');
+    } on TypeError {
+      throw const _WorkspaceIssue('vault_error');
+    } on PlatformException {
+      throw const _WorkspaceIssue('vault_error');
+    }
   }
 
   Future<void> leave() async {
@@ -176,7 +229,7 @@ class Store extends ChangeNotifier {
 
   Future<void> verifyLive() async {
     require(live, 'Confirm access before making changes.');
-    final info = object(await api.rpc('access'));
+    final info = await _accessInfo();
     if (info['role'] != role || info['worker'] != worker) {
       clearAccess();
       await Device.save('offline/$owner', null);
