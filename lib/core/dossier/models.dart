@@ -10,6 +10,8 @@ const categories = {
 };
 const weights = {
   'official_registry': 55,
+  'court_filing': 55,
+  'government': 50,
   'company_site': 45,
   'news': 40,
   'petition': 30,
@@ -177,6 +179,8 @@ class Fact {
   final DateTime? dateFoundOnPage;
   final int credibilityScore;
   final List<String> conflictsWith;
+  // Local annotation only. Never accept a worker's assessment of relevance.
+  final String reviewNote;
   const Fact({
     required this.claim,
     required this.category,
@@ -187,6 +191,7 @@ class Fact {
     this.credibilityScore = 0,
     this.status = 'lead',
     this.conflictsWith = const [],
+    this.reviewNote = '',
   });
   factory Fact.fromJson(Json m, {bool worker = false}) {
     keys(
@@ -201,7 +206,7 @@ class Fact {
       ],
       [
         'conflicts_with',
-        if (!worker) ...['credibility_score', 'status'],
+        if (!worker) ...['credibility_score', 'status', 'review_note'],
       ],
     );
     return Fact(
@@ -217,6 +222,7 @@ class Fact {
       ]),
       credibilityScore: numIn(m['credibility_score'] ?? 0, 0, 100),
       status: pick(m['status'] ?? 'lead', outcomes),
+      reviewNote: m.containsKey('review_note') ? str(m['review_note'], 150) : '',
       conflictsWith: m.containsKey('conflicts_with')
           ? array(m['conflicts_with'], (s) => str(s, 700), 8)
           : [],
@@ -234,8 +240,10 @@ class Fact {
     'credibility_score': credibilityScore,
     'status': status,
     'conflicts_with': conflictsWith,
+    if (reviewNote.isNotEmpty) 'review_note': reviewNote,
   };
-  Fact scored(int score, String result) => Fact(
+  Fact scored(int score, String result, {String note = ''}) => Fact(
+    reviewNote: note,
     claim: claim,
     category: category,
     sourceUrl: sourceUrl,
@@ -278,8 +286,25 @@ class BlockedUrl {
   Json toJson() => {'url': url, 'reason': reason};
 }
 
+const detailsLimit = 2000;
+
+// Keep the exact submitted value. Multiline input permits tabs and CR/LF,
+// but not hidden direction overrides, other controls or broken UTF-16.
+String checkedDetails(dynamic value) {
+  require(
+    value is String &&
+        value.length <= detailsLimit &&
+        !RegExp(
+          r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\u202A-\u202E\u2066-\u2069\uD800-\uDFFF]',
+          unicode: true,
+        ).hasMatch(value),
+    'Use up to 2,000 characters without hidden control characters.',
+  );
+  return value as String;
+}
+
 class Investigation {
-  final String taskId, targetName, knownDomain, country, objective;
+  final String taskId, targetName, knownDomain, country, objective, extraDetails;
   final int maxDepth, maxRounds;
   int depth, rounds, version;
   String status, delivery, summaryKind;
@@ -294,6 +319,7 @@ class Investigation {
     required this.knownDomain,
     required this.country,
     required this.objective,
+    String extraDetails = '',
     this.status = 'draft',
     this.depth = 0,
     this.rounds = 0,
@@ -308,7 +334,8 @@ class Investigation {
     List<Fact>? facts,
     List<Lead>? leads,
     List<BlockedUrl>? blockedUrls,
-  }) : updatedAt = updatedAt ?? DateTime.now().toUtc(),
+  }) : extraDetails = checkedDetails(extraDetails),
+       updatedAt = updatedAt ?? DateTime.now().toUtc(),
        seenUrls = seenUrls ?? [],
        summary = summary ?? [],
        facts = facts ?? [],
@@ -320,6 +347,7 @@ class Investigation {
     knownDomain: domainInput(m['known_domain'] as String),
     country: str(m['country'], 80),
     objective: pick(m['objective'], purposes),
+    extraDetails: m.containsKey('extra_details') ? checkedDetails(m['extra_details']) : '',
     status: pick(m['status'], phases),
     depth: numIn(m['depth'], 0, 3),
     rounds: numIn(m['rounds'], 0, 3),
@@ -344,6 +372,7 @@ class Investigation {
     'known_domain': knownDomain,
     'country': country,
     'objective': objective,
+    if (extraDetails.isNotEmpty) 'extra_details': extraDetails,
     'status': status,
     'depth': depth,
     'rounds': rounds,
@@ -374,5 +403,10 @@ class Investigation {
       facts.fold(0, (a, b) => a > b.credibilityScore ? a : b.credibilityScore);
   List<Fact> get ranked =>
       facts.toList()
-        ..sort((a, b) => b.credibilityScore.compareTo(a.credibilityScore));
+        ..sort((a, b) {
+          final score = b.credibilityScore.compareTo(a.credibilityScore);
+          if (score != 0) return score;
+          final claim = a.claim.compareTo(b.claim);
+          return claim != 0 ? claim : a.sourceUrl.compareTo(b.sourceUrl);
+        });
 }

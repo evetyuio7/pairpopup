@@ -40,8 +40,11 @@ void main() {
   final sample = File('assets/example.json').readAsStringSync();
   test('each source weight and entity modifier', () {
     for (final type in weights.keys) {
-      final f = fact('a.co.uk', source: type, match: 'medium');
-      expect(CredibilityScorer.score(f, [f]).credibilityScore, weights[type]);
+      final f = fact('a.co.uk', source: type);
+      expect(CredibilityScorer.score(f, [f]).credibilityScore, weights[type]! + 10);
+      final medium = fact('a.co.uk', source: type, match: 'medium');
+      expect(CredibilityScorer.score(medium, [medium]).credibilityScore,
+          (weights[type]! - 12).clamp(0, 49));
     }
     expect(
       CredibilityScorer.score(

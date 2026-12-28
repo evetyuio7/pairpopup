@@ -136,6 +136,7 @@ class Home extends StatelessWidget {
             title(i.targetName, 24),
             small,
             note(i.objective, Colors.white),
+            ...userContext(i),
             small,
             note(
               [
@@ -401,7 +402,7 @@ Future<void> settings(BuildContext context, Store s) async {
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Gemini summary selection'),
                 subtitle: note(
-                  'Optional. Send eligible claims to your configured function and Gemini. Off uses on-device TextRank.',
+                  'Optional. Send eligible claims to your configured function and Gemini. The device keeps a finding for each selected topic.',
                 ),
                 value: s.ai,
                 onChanged: (_) => Navigator.pop(c, 'ai'),
@@ -444,7 +445,7 @@ Future<void> start(BuildContext context, Store s) async {
     builder: (_) => const Brief(),
   );
   if (data != null)
-    await s.run(() => s.draft(data[0], data[1], data[2], data[3]));
+    await s.run(() => s.draft(data[0], data[1], data[2], data[3], extraDetails: data[4]));
 }
 
 class Brief extends StatefulWidget {
@@ -454,7 +455,7 @@ class Brief extends StatefulWidget {
 }
 
 class _BriefState extends State<Brief> {
-  final fields = List.generate(3, (_) => TextEditingController());
+  final fields = List.generate(4, (_) => TextEditingController());
   String objective = purposes.first, warning = '';
   bool agree = false;
   @override
@@ -504,6 +505,23 @@ class _BriefState extends State<Brief> {
           ],
           onChanged: (v) => objective = v!,
         ),
+        gap,
+        TextField(
+          controller: fields[3],
+          keyboardType: TextInputType.multiline,
+          minLines: 3,
+          maxLines: 6,
+          maxLength: detailsLimit,
+          autocorrect: false,
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(
+            labelText: 'Extra details (optional)',
+            hintText: 'Anything else you want checked?',
+            alignLabelWithHint: true,
+            counterText: '${fields[3].text.length} / $detailsLimit',
+          ),
+        ),
+        note('Shared with Muse as search context only. Leave out personal or confidential information.'),
         CheckboxListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('This request covers a public business only.'),
@@ -519,11 +537,13 @@ class _BriefState extends State<Brief> {
               ? () {
                   try {
                     str(fields.first.text, 120);
-                    str(fields.last.text, 80);
+                    str(fields[2].text, 80);
+                    checkedDetails(fields[3].text);
                     domainInput(fields[1].text);
                     Navigator.pop(c, [
-                      ...fields.map((t) => t.text.trim()),
+                      ...fields.take(3).map((t) => t.text.trim()),
                       objective,
+                      fields[3].text,
                     ]);
                   } catch (e) {
                     setState(() => warning = friendly(e));
@@ -573,7 +593,7 @@ Future<void> sendOptions(BuildContext context, Store s) async {
             title: const Text('Review outgoing JSON'),
             children: [
               SelectableText(
-                pretty.convert(MuseBridge.job(i)),
+                safeJson(MuseBridge.job(i)),
                 style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
               ),
               gap,

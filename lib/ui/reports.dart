@@ -1,14 +1,26 @@
 import 'package:flutter/material.dart';
 import '../core/dossier/models.dart';
+import '../core/dossier/evidence.dart';
 import '../core/dossier/scoring.dart';
 import '../services/backend.dart';
 import '../services/muse_bridge.dart';
 import '../store.dart';
 import 'common.dart';
 
+List<Widget> userContext(Investigation i) => [
+  if (i.extraDetails.isNotEmpty) ...[
+    gap,
+    over('User-provided extra details', violet),
+    small,
+    SelectableText(i.extraDetails),
+    small,
+    note('Search context only. Unverified.'),
+  ],
+];
+
 List<Widget> conclusions(Investigation i) => [
-  if (i.summary.isEmpty) note('No claims meet the conclusion threshold.'),
-  for (final claim in i.summary) ...[
+  if (conclusionsFor(i).isEmpty) note('No claims meet the conclusion threshold.'),
+  for (final fact in conclusionsFor(i)) ...[
     Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -21,12 +33,8 @@ List<Widget> conclusions(Investigation i) => [
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SelectableText(claim),
-              note(
-                i.ranked
-                    .firstWhere((f) => f.claim == claim && f.conclusion)
-                    .status,
-              ),
+              SelectableText(fact.claim),
+              note(summaryCaption(fact)),
             ],
           ),
         ),
@@ -34,6 +42,7 @@ List<Widget> conclusions(Investigation i) => [
     ),
     small,
   ],
+  for (final line in summaryCautions(i)) ...[note(line, amber), small],
   note(
     'Scores reflect the recorded evidence. Reviews and allegations remain attributed claims.',
   ),
@@ -66,6 +75,7 @@ class _LibraryState extends State<Library> {
                 label(i.status),
                 dateOnly(i.updatedAt.toLocal()),
                 i.objective,
+                i.extraDetails,
                 ...i.facts.expand(
                   (f) => [f.claim, f.sourceUrl, f.category, f.sourceType],
                 ),
@@ -112,6 +122,25 @@ class _LibraryState extends State<Library> {
                   if (mounted) setState(() => date = d);
                 },
               ),
+              if (s.live)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ActionChip(
+                    avatar: const Icon(Icons.file_open_outlined, size: 17),
+                    label: const Text('Rescore JSON'),
+                    onPressed: () async {
+                      final answer = await modal(context, 'Rescore a saved dossier?',
+                        'Choose your own exported Tracefile JSON containing public business evidence only. Saves a closed copy without contacting Muse. Existing files stay intact.',
+                        ['Choose file']);
+                      if (answer != null) {
+                        await s.run(() async {
+                          final raw = await Device.action('import');
+                          if (raw != null) await s.rescoreExport(raw);
+                        });
+                      }
+                    },
+                  ),
+                ),
               for (final k in ['all', ...phases])
                 Padding(
                   padding: const EdgeInsets.only(left: 7),
@@ -244,6 +273,7 @@ class _DetailState extends State<Detail> {
         ),
         small,
         note(i.objective),
+        if (mode != 2) ...userContext(i),
         gap,
         badge(i),
         gap,
@@ -277,7 +307,7 @@ class _DetailState extends State<Detail> {
         if (mode == 2)
           box([
             SelectableText(
-              pretty.convert(i.toJson()),
+              safeJson(i.toJson()),
               style: const TextStyle(
                 fontFamily: 'monospace',
                 fontSize: 12,
@@ -358,10 +388,12 @@ class _DetailState extends State<Detail> {
               ),
               small,
               actions([
-                pill(label(f.sourceType), violet),
+                pill(label(evidenceType(f)) +
+                    (evidenceType(f) == f.sourceType ? '' : ' (inferred)'), violet),
                 pill('${f.entityMatchConfidence} match'),
               ]),
               if (f.dateFoundOnPage != null) note(dateOnly(f.dateFoundOnPage!)),
+              if (f.reviewNote.isNotEmpty) note(f.reviewNote, amber),
               source(f.sourceUrl),
               if (f.conflictsWith.isNotEmpty) ...[
                 small,

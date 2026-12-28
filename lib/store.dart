@@ -184,6 +184,46 @@ class Store extends ChangeNotifier {
     tab = 0;
   }
 
+  Investigation _readDossier(String raw) {
+    final i = Investigation.fromJson(object(jsonDecode(raw)));
+    // Upgrade in memory so even offline exports reflect the new rubric.
+    // The next normal save persists the new JSON/Markdown pair atomically.
+    if (i.facts.isNotEmpty && i.summaryKind != localSummary &&
+        i.summaryKind != cloudSummary) {
+      CredibilityScorer.refresh(i);
+    }
+    return i;
+  }
+
+  Future<void> rescoreExport(String raw) async {
+    await verifyLive();
+    require(utf8.encode(raw).length <= 512000, 'The file exceeds 500 KB.');
+    final Investigation i;
+    try {
+      i = Investigation.fromJson(object(jsonDecode(raw)));
+    } on TypeError {
+      throw const FormatException('Choose a saved Tracefile dossier JSON file.');
+    }
+    require(RegExp(r'^INV-[A-Z0-9]{3,32}$').hasMatch(i.taskId) &&
+        i.facts.isNotEmpty && i.depth <= i.maxDepth && i.rounds <= i.maxRounds,
+        'Choose a Tracefile dossier containing evidence.');
+    require(!cases.any((c) => c.taskId == i.taskId),
+        'This investigation is already in Files.');
+    final now = DateTime.now().toUtc();
+    for (final f in i.facts) {
+      final date = f.dateFoundOnPage;
+      require(date == null ||
+          !DateTime.utc(date.year, date.month, date.day).isAfter(now),
+          'Future source date.');
+    }
+    // Imported data cannot resume a job, overwrite a task or select a provider.
+    i.status = 'completed';
+    i.delivery = 'Rescored from a saved dossier';
+    CredibilityScorer.refresh(i, asOf: now);
+    await save(i);
+    notice = 'Dossier rescored and saved in Files.';
+  }
+
   Future<void> loadCases() async {
     try {
       final data = await Device.read('files/$owner');
@@ -191,7 +231,7 @@ class Store extends ChangeNotifier {
       // just because this version cannot interpret its fields.
       final loaded = data.entries
           .where((e) => e.key.endsWith('.json'))
-          .map((e) => Investigation.fromJson(object(jsonDecode(e.value))))
+          .map((e) => _readDossier(e.value))
           .toList()
         ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
       cases = loaded;
@@ -313,7 +353,7 @@ class Store extends ChangeNotifier {
     final next = [i, ...cases.where((v) => v.taskId != i.taskId)];
     final files = <String, dynamic>{};
     for (final c in next) {
-      files['${c.taskId}.json'] = pretty.convert(c.toJson());
+      files['${c.taskId}.json'] = safeJson(c.toJson());
       files['${c.taskId}.md'] = DossierExporter.toMarkdown(c);
     }
     await Device.save('files/$owner', files);
@@ -325,8 +365,9 @@ class Store extends ChangeNotifier {
     String name,
     String domain,
     String country,
-    String objective,
-  ) async {
+    String objective, {
+    String extraDetails = '',
+  }) async {
     await verifyLive();
     final target = str(name, 120), region = str(country, 80);
     require(
@@ -346,6 +387,7 @@ class Store extends ChangeNotifier {
         knownDomain: domainInput(domain),
         country: region,
         objective: pick(objective, purposes),
+        extraDetails: extraDetails,
       ),
     );
     tab = 0;
@@ -359,7 +401,7 @@ class Store extends ChangeNotifier {
     );
     await verifyLive();
     final job = MuseBridge.job(i);
-    final text = pretty.convert(job), subject = MuseBridge.subject(i);
+    final text = safeJson(job), subject = MuseBridge.subject(i);
     if (mode == 'api') {
       require(i.canSend, 'Already sent.');
       final reply = await api.worker({'action': 'send', 'job': job});
@@ -397,12 +439,9 @@ class Store extends ChangeNotifier {
     notifyListeners();
     if (ai && i.summary.isNotEmpty) {
       try {
-        final claims = i.ranked
-            .where((f) => f.conclusion)
-            .map((f) => f.claim)
-            .toSet()
-            .take(40)
-            .toList();
+        // The model can prioritize eligible findings, never drop a topic,
+        // add a claim, or receive the private brief or excluded records.
+        final claims = i.summary;
         final reply = await api.worker({'action': 'summary', 'claims': claims});
         final ids = array(
           reply['indexes'],
@@ -411,8 +450,8 @@ class Store extends ChangeNotifier {
         );
         require(ids.isNotEmpty, 'Empty selection');
         final updated = i.copy()
-          ..summary = ids.toSet().map((n) => claims[n]).toList()
-          ..summaryKind = 'Gemini · extractive';
+          ..summary = {...ids.map((n) => claims[n]), ...claims}.toList()
+          ..summaryKind = cloudSummary;
         updated.touch();
         await save(updated);
       } catch (_) {
@@ -433,8 +472,10 @@ class Store extends ChangeNotifier {
   Future<void> exportFile(Investigation i, bool md, bool share) async {
     require(live || offline, 'Sign in to export.');
     final name = i.taskId + (md ? '.md' : '.json');
-    final text = (await Device.read('files/$owner'))[name];
-    require(text is String, 'File is no longer available.');
+    final raw = (await Device.read('files/$owner'))['${i.taskId}.json'];
+    require(raw is String, 'File is no longer available.');
+    final stored = _readDossier(raw);
+    final text = md ? DossierExporter.toMarkdown(stored) : safeJson(stored.toJson());
     await Device.action(share ? 'share' : 'export', {
       'name': name,
       'text': text,

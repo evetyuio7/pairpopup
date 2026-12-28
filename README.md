@@ -19,10 +19,10 @@ On the device, enter the project HTTPS URL and its publishable key, then sign up
 ## Workflow
 
 1. Open the workspace settings and copy the Muse instructions to the worker's persistent configuration. The exact contract is also in `assets/muse.md`.
-2. Create a company brief. Use Open Mail or Copy task email for manual delivery. Both reserve the round and enter waiting status. Send the draft yourself. Reopening the same task does not consume another round. The hosted send button requires the optional edge function.
+2. Create a company brief. Optional multiline extra details are sent verbatim to Muse as untrusted context. Do not enter confidential or personal information. Leave the field empty for the original ten-field job. Use Open Mail or Copy task email for manual delivery. Both reserve the round and enter waiting status. Send the draft yourself. Reopening the same task does not consume another round. The hosted send button requires the optional edge function.
 3. Check the reply for scope. Choose a JSON file or paste the reply at the matching task. The parser checks the ID, depth, enums, dates and URLs. Duplicate source visits in later rounds are ignored. A page may substantiate multiple distinct claims in one round.
 4. Inspect the conclusions and evidence, start a new round or close the task. Each send consumes one depth and one round. Both limits are three. Queue entries show local progress, not remote browser telemetry.
-5. Files supports search, date and status filters, source inspection and Markdown or JSON export. An explicit Android share or export produces an unencrypted copy. Remove copies you no longer need.
+5. Files → Rescore JSON accepts a previously exported Tracefile dossier up to 500 KB and saves a closed copy with the original task ID. It never replaces an existing file or contacts Muse. Existing encrypted dossiers from older builds are rescored in memory when opened, including offline, and exports use the refreshed values. Files supports search, date and status filters, source inspection and Markdown or JSON export. An explicit Android share or export produces an unencrypted copy. Remove copies you no longer need.
 
 ## Access and storage
 
@@ -30,11 +30,21 @@ The Android Keystore protects an AES-GCM key. Atomic, app-private snapshots cont
 
 The database is authoritative for waitlist actions and hosted requests. The app never embeds a service key, SMTP password or model key. Direct table access is denied. Apply `supabase/migrations/202612280001_tracefile.sql` as the project owner. For optional hosted delivery deploy `supabase/functions/trace-worker`. Its gateway configuration allows the handler to verify the supplied user token through the authenticated PostgREST function before any provider call. Use server secrets RESEND_API_KEY and TRACE_FROM with an authorized sender. The verified account is the reply-to address. Provider acceptance is not proof of inbox delivery.
 
-For optional AI selection set GEMINI_MODEL to an available structured-output Gemini model and set GEMINI_API_KEY on the server. Cloud selection requires explicit opt-in. The phone transmits at most 40 eligible claims and accepts only indexes into those claims. Without this option, TextRank selects local sentences. No conversational model may invent evidence or change scores.
+For optional AI selection set GEMINI_MODEL to an available structured-output Gemini model and set GEMINI_API_KEY on the server. Cloud selection requires explicit opt-in. The phone transmits at most six eligible findings. Gemini can prioritize up to four indexes. The phone retains the remaining topics and sends no extra details to the summary service. No conversational model may invent evidence or change scores.
 
 ## Scoring assumptions
 
-Verification is a rubric label, not proof. Review classification and domain independence by hand. Text matching ignores case and extra spaces within a category. Independent domains use the bundled Public Suffix List. Separate domains under common ownership can still appear independent. Distinct current legal names conflict. For multi-valued categories, the worker identifies specific conflicting claims in conflicts_with. A stronger non-low-match source overrides the weaker claim. No penalty applies solely because a second legitimate office exists.
+Scores describe evidence quality. Check the original documents for current status. Registries and court filings start at 55, other government publications at 50, company sites at 45, news at 40, petitions at 30, reviews at 20 and forum or other records at 10. Old other labels stay in JSON. Recognized official hosts and selected docket mirrors receive an inferred classification in the report. Unknown origins stay unclassified. A filed statement remains attributable to its author.
+
+High, medium and low matches adjust scores by +10, −12 and −30. Low matches, excluded jurisdictions and possible legacy entities are capped at 24. A medium match stays below 50 without high-match corroboration and below 80 with it. A different corporate suffix for the same target triggers review against the requested form or a high-match primary record. A stronger, at least equally well matched conflict deducts 30 and overrides the numeric status. Use conflicts_with for explicit contradictions within a category. Distinct current legal names conflict automatically. Records from the past two years gain 5. Evidence older than five years loses 10 with an exception for founding and registration records.
+
+Independent high-match confirmations add 15 each up to 30. Registrable domains use the bundled Public Suffix List. Court copies and company sites each count as one family. Ownership and headquarters fragments add at most 5 per domain up to 10 within the same 30-point budget and cannot promote a claim across a conclusion threshold. This conservative heuristic can miss paraphrases and cannot identify every syndicated source or common owner. Review provenance manually.
+
+Objective and context prioritize topics. Off-topic facts lose 8 points. Context never supplies evidence or an extra source. The local summary selects up to six distinct supported findings, conserving separate address roles and showing record dates. No registered office is inferred from an agent or headquarters.
+
+## Upgrading the worker
+
+Use the updated assets/muse.md in Muse's persistent instructions and deploy the matching trace-worker function. Optional extra_details is validated on the phone and server. The server reconstructs the bounded public search plan and rejects modified queries. Changes to planning.dart must be reflected in index.ts and both test suites. Source types are validated by the on-device reply parser. Supabase stores no dossiers or facts and needs no schema migration for this release.
 
 ## Build
 

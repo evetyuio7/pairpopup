@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tracefile/store.dart';
+import 'package:tracefile/core/dossier/scoring.dart';
 import 'package:tracefile/services/backend.dart';
 import 'package:tracefile/core/dossier/models.dart';
 
@@ -138,8 +139,8 @@ void main() {
         'Juniper Atlas Ltd',
         'Registered in 2014',
       ]);
-      expect(s.selected!.summaryKind, 'Gemini · extractive');
-      expect(s.selected!.summary, ['Juniper Atlas Ltd']);
+      expect(s.selected!.summaryKind, cloudSummary);
+      expect(s.selected!.summary, ['Juniper Atlas Ltd', 'Registered in 2014']);
       await s.dispatch('api');
       expect(api.jobs.last['job']['seen_urls'], s.selected!.seenUrls);
       api.providerAvailable = false;
@@ -148,7 +149,7 @@ void main() {
             .replaceFirst('INV-DEMO', s.active)
             .replaceFirst('"depth":1', '"depth":2'),
       );
-      expect(s.selected!.summaryKind, 'On-device TextRank');
+      expect(s.selected!.summaryKind, localSummary);
       expect(s.selected!.summary.length, 2);
     },
   );
@@ -247,5 +248,54 @@ void main() {
     expect(s.cases, isEmpty);
     expect(files[file], original);
     expect(s.error, isEmpty);
+  });
+
+  test('exact multiline context survives mail, user vault, cloud and export', () async {
+    const text = '  Look at the parent company\n<script>alert(1)</script>\r\n  ';
+    await s.draft('Juniper Atlas Ltd', 'juniper.example', 'Japan', purposes.first,
+        extraDetails: text);
+    await s.dispatch('mail');
+    final mail = operations.firstWhere((c) => c.method == 'mail').arguments;
+    expect(mail['text'], isNot(contains('<script>')));
+    expect(jsonDecode(mail['text'])['extra_details'], text);
+    await s.setAi(true);
+    await s.importReply(sample.replaceFirst('INV-DEMO', s.active));
+    expect(jsonEncode(api.jobs.last), isNot(contains('alert(1)')));
+    await s.loadCases();
+    expect(s.selected!.extraDetails, text);
+    await s.exportFile(s.selected!, false, true);
+    final raw = operations.last.arguments['text'];
+    expect(jsonDecode(raw)['extra_details'], text);
+    expect(raw, isNot(contains('<script>')));
+    await s.exportFile(s.selected!, true, true);
+    expect(operations.last.arguments['text'], contains('&lt;script&gt;'));
+    await s.dispatch('api');
+    expect(api.jobs.last['job']['extra_details'], text);
+  });
+
+  test('old summaries are upgraded offline and external copies cannot dispatch', () async {
+    await draft();
+    await s.dispatch('mail');
+    await s.importReply(sample.replaceFirst('INV-DEMO', s.active));
+    final name = '${s.active}.json';
+    final key = 'files/${s.owner}';
+    final old = s.selected!.toJson()
+      ..['summary_kind'] = 'On-device TextRank'
+      ..['summary'] = ['obsolete'];
+    expect(old.containsKey('extra_details'), isFalse);
+    old['facts'][0]['credibility_score'] = 0;
+    files[key] = jsonEncode({name: jsonEncode(old), '${s.active}.md': 'obsolete'});
+    await s.loadCases();
+    expect(s.selected!.summary, contains('Juniper Atlas Ltd'));
+    await s.exportFile(s.selected!, true, false);
+    expect(operations.last.arguments['text'], isNot(contains('obsolete')));
+    await expectLater(s.rescoreExport(jsonEncode(old)), throwsFormatException);
+    old['task_id'] = 'INV-ARCHIVE';
+    old['summary_kind'] = cloudSummary;
+    await s.rescoreExport(jsonEncode(old));
+    expect(s.selected!.summary, isNot(contains('obsolete')));
+    expect(s.selected!.canSend, isFalse);
+    expect(s.cases.length, 2);
+    expect(api.jobs, isEmpty);
   });
 }

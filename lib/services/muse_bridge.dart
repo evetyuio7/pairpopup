@@ -1,8 +1,18 @@
 import 'dart:convert';
 import '../core/dossier/models.dart';
 import '../core/dossier/scoring.dart';
+import '../core/dossier/planning.dart';
 
 const pretty = JsonEncoder.withIndent('  ');
+
+// Escapes decode back to exactly the original text. This also protects
+// messages copied from plain text into an HTML mail composer.
+String safeJson(Json data) => pretty.convert(data)
+    .replaceAll('&', r'\u0026')
+    .replaceAll('<', r'\u003c')
+    .replaceAll('>', r'\u003e')
+    .replaceAll('\u2028', r'\u2028')
+    .replaceAll('\u2029', r'\u2029');
 
 class MuseBridge {
   static String subject(Investigation i) => '[INVESTIGATE #${i.taskId}]';
@@ -25,10 +35,8 @@ class MuseBridge {
       'country': i.country,
       'objective': i.objective,
       'urls_to_check': urls,
-      'search_queries': [
-        '"${i.targetName}" ${i.country} ${i.objective}',
-        '"${i.targetName}" ${i.country} business registry public filings',
-      ],
+      if (i.extraDetails.isNotEmpty) 'extra_details': i.extraDetails,
+      'search_queries': ResearchPlan(i.extraDetails).queries(i),
       'seen_urls': i.seenUrls,
     };
   }
@@ -142,11 +150,7 @@ class MuseResponseParser {
         i.leads.add(l);
       }
     }
-    i.facts = i.facts
-        .map((f) => CredibilityScorer.score(f, i.facts, asOf: today))
-        .toList();
-    i.summary = extractSummary(i.ranked);
-    i.summaryKind = 'On-device TextRank';
+    CredibilityScorer.refresh(i, asOf: today);
     i.status = 'ready_for_summary';
     i.delivery = 'Reply imported';
     i.touch();
