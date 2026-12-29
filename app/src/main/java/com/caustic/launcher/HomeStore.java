@@ -23,10 +23,11 @@ final class HomeStore {
     static final HomeStore INSTANCE = new HomeStore();
     final Optics.Scene scene = new Optics.Scene();
     final Icons icons = new Icons();
-    private Context context;
-    private Home current;
+    private android.app.Application context;
+    private java.lang.ref.WeakReference<Home> owner=new java.lang.ref.WeakReference<>(null);
     private boolean started;
     private final Set<String> dirty = new HashSet<>();
+    private boolean fullReady;
     private final Map<String,App> index = new HashMap<>(); // package thread only
     private final AtomicReference<Layout> nextSave=new AtomicReference<>();
     private final Runnable flush=()->{
@@ -55,10 +56,10 @@ final class HomeStore {
     private SharedPreferences preferences() { return context.getSharedPreferences("caustic",0); }
 
     void attach(Home home) {
-        current=home;
+        owner=new java.lang.ref.WeakReference<>(home);
         if(!started) {
             started=true;
-            context=home.getApplicationContext();
+            context=home.getApplication();
             scene.start(context);
             IO.execute(this::load);
             PACKAGES.execute(()->{
@@ -75,7 +76,7 @@ final class HomeStore {
         publish();
     }
 
-    void detach(Home home) { if(current==home) current=null; }
+    void detach(Home home) { if(owner.get()==home) owner.clear(); }
 
     void retryLayout(){ IO.execute(this::load); }
     private void load() {
@@ -90,7 +91,7 @@ final class HomeStore {
                 publish();
             });
         } catch(Exception e) {
-            MAIN.post(()->{ if(current!=null) current.loadError(); });
+            MAIN.post(()->{ Home current=owner.get(); if(current!=null) current.loadError(); });
         }
     }
 
@@ -99,10 +100,12 @@ final class HomeStore {
     }
 
     void publish() {
+        Home current=owner.get();
         if(current!=null && layout!=null && catalog!=null) current.bindStore();
     }
 
     void notifyBadges() {
+        Home current=owner.get();
         if(current!=null) current.onCountsChanged();
     }
 
@@ -134,12 +137,16 @@ final class HomeStore {
                     throw new IllegalStateException("Empty catalog");
                 index.clear();
                 index.putAll(initial);
+                fullReady=true;
             } else {
+                if(!fullReady)return; // A failed initial query is already queued for retry.
+                boolean changed=false;
                 for(String pkg:batch) {
                     Map<String,App> updates=query(pm,pkg);
-                    index.values().removeIf(a -> a.pkg.equals(pkg));
+                    changed|=index.values().removeIf(a -> a.pkg.equals(pkg)) || !updates.isEmpty();
                     index.putAll(updates);
                 }
+                if(!changed)return;
             }
             Catalog result=new Catalog(index.values());
             MAIN.post(()->{ catalog=result; publish(); });

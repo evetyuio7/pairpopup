@@ -51,7 +51,7 @@ public class Home extends Activity {
  LinkedHashMap<String,Folder> folders;
  HashSet<String> known;
  ArrayList<Widget> widgets;
- final HashMap<Integer,Integer> stacks=new HashMap<>();final ArrayList<Badge> badges=new ArrayList<>();final ArrayList<TextView> clocks=new ArrayList<>();
+ final HashMap<Integer,Integer> stacks=new HashMap<>();final ArrayList<Badge> badges=new ArrayList<>();final ArrayList<TextView> clocks=new ArrayList<>(), dates=new ArrayList<>();
  android.content.SharedPreferences p; final Optics.Scene scene=HomeStore.INSTANCE.scene;Optics.Wall wall;FrameLayout root,viewport,overlay;LinearLayout content;View current,neighbor;int page=0,neighborPage=0;int columns=4,rows=ROWS;boolean edit=false,search=false,drag=false,sliding=false,settling=false,active=false;String selectedMove=null;LinearLayout bottomBar;Map<String,Integer> lastBadgeCounts=Collections.emptyMap();boolean lastBadgeEnabled=false;float sx,sy,delta;int direction;String folderOpen=null;EditText field;LinearLayout results;String filter="All";AppWidgetManager wm;AppWidgetHost host;int pending=-1,pendingPage=-1,pendingHeight=170;String pendingRestore="";TextView pageDots;ValueAnimator pageMotion;final Handler handler=new Handler(Looper.getMainLooper());final DragMotion motion=new DragMotion(this);
  final HomeStore store=HomeStore.INSTANCE;
  final FrameBudget budget=new FrameBudget();
@@ -70,6 +70,8 @@ public class Home extends Activity {
    if(!clocks.isEmpty()){
     String now=new SimpleDateFormat("HH:mm",Locale.getDefault()).format(new Date());
     for(TextView clock:clocks) if(!now.contentEquals(clock.getText())) clock.setText(now);
+    String today=new SimpleDateFormat("EEEE, MMMM d",Locale.getDefault()).format(new Date());
+    for(TextView date:dates) if(!today.contentEquals(date.getText())) date.setText(today);
    }
    handler.postDelayed(this,60010-System.currentTimeMillis()%60000);
   }
@@ -133,6 +135,9 @@ public class Home extends Activity {
     return;
    }
   }
+  // New library-only apps should not evict a perfectly usable page or widget.
+  boolean redraw=layout!=store.layout || page<0 || library() || p.getBoolean("auto_add",false)
+      || visibleAppsChanged(store.catalog);
   boolean libraryBefore=ready && library();
   boolean initialize=layout!=store.layout;
   if(initialize){
@@ -149,8 +154,19 @@ public class Home extends Activity {
   if(initialize) page=homePage();
   else if(libraryBefore) page=pages.size();
   ready=true;
+  if(!redraw)return;
   render();
   if(active) watchFrame();
+ }
+
+ boolean visibleAppsChanged(HomeStore.Catalog next){
+  for(String k:dock)if(apps.get(k)!=next.apps.get(k))return true;
+  for(String k:pages.get(page)){
+   if(apps.get(k)!=next.apps.get(k))return true;
+   Folder f=folders.get(k);
+   if(f!=null)for(String child:f.items)if(apps.get(child)!=next.apps.get(child))return true;
+  }
+  return false;
  }
 
  void reconcile(){
@@ -281,12 +297,14 @@ public class Home extends Activity {
  }
 
  @Override public void onNewIntent(Intent i){
+  long t=Perf.start();
   super.onNewIntent(i);
   if(!ready)return;
   if(overlay!=null)closeOverlay();
   // Preserve the exact normal page on app return. A deliberate second Home goes to default.
   int dest=wasStopped && page>=0 && page<pages.size()?page:homePage();
   if(edit || page!=dest){page=dest;edit=false;selectedMove=null;render();}
+  Perf.end("home_intent",t);
  }
 
  @Override public void onConfigurationChanged(Configuration c){
@@ -316,6 +334,7 @@ public class Home extends Activity {
   motion.slots.removeIf(slot->!slot.v.isAttachedToWindow());
   badges.removeIf(b->!b.v.isAttachedToWindow());
   clocks.removeIf(c->!c.isAttachedToWindow());
+  dates.removeIf(d->!d.isAttachedToWindow());
  }
  void append(String key){for(ArrayList<String> l:pages){for(int i=0;i<24;i++){if(i>=l.size()){l.add(key);return;}if(l.get(i).isEmpty()){l.set(i,key);return;}}}ArrayList<String> l=new ArrayList<>();l.add(key);pages.add(l);}
  void clearPlacement(String k){for(ArrayList<String> l:pages)for(int i=0;i<l.size();i++)if(l.get(i).equals(k))l.set(i,"");dock.remove(k);for(Folder f:folders.values())f.items.remove(k);}
@@ -326,7 +345,7 @@ public class Home extends Activity {
  void render(){
   centerOpen=false;centerList=null;
   if(catalog!=store.catalog&&!edit)handler.post(applyChanges);
-  motion.clearViews();if(pageMotion!=null){pageMotion.removeAllListeners();pageMotion.cancel();pageMotion=null;}if(field!=null&&search)getSystemService(InputMethodManager.class).hideSoftInputFromWindow(field.getWindowToken(),0);overlay=null;search=false;folderOpen=null;field=null;results=null;sliding=false;settling=false;neighbor=null;badges.clear();clocks.clear();page=Math.max(-1,Math.min(page,pages.size()));
+  motion.clearViews();if(pageMotion!=null){pageMotion.removeAllListeners();pageMotion.cancel();pageMotion=null;}if(field!=null&&search)getSystemService(InputMethodManager.class).hideSoftInputFromWindow(field.getWindowToken(),0);overlay=null;search=false;folderOpen=null;field=null;results=null;sliding=false;settling=false;neighbor=null;badges.clear();clocks.clear();dates.clear();page=Math.max(-1,Math.min(page,pages.size()));
   boolean wide=getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;columns=wide?6:4;rows=wide?4:6;
   root=new FrameLayout(this);wall=new Optics.Wall(this,scene);root.addView(wall,new FrameLayout.LayoutParams(-1,-1));content=vert();root.addView(content,new FrameLayout.LayoutParams(-1,-1));setContentView(root);
   root.setOnApplyWindowInsetsListener((v,i)->{android.graphics.Insets a=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());content.setPadding(dp(12)+a.left,dp(6)+a.top,dp(12)+a.right,dp(5)+a.bottom);return i;});root.requestApplyInsets();
@@ -409,7 +428,7 @@ public class Home extends Activity {
    if(sliding){delta=Math.max(-viewport.getWidth(),Math.min(viewport.getWidth(),dx));if(direction*delta>0)delta=0;current.setTranslationX(delta);neighbor.setTranslationX(direction*viewport.getWidth()+delta);Optics.invalidateLenses(current);Optics.invalidateLenses(neighbor);return true;}}
   if(sliding&&(a==MotionEvent.ACTION_UP||a==MotionEvent.ACTION_CANCEL)){boolean advance=a==MotionEvent.ACTION_UP&&Math.abs(delta)>Math.min(dp(75),viewport.getWidth()*.20f);settling=true;sliding=false;float end=advance?-direction*viewport.getWidth():0;ValueAnimator va=ValueAnimator.ofFloat(delta,end);pageMotion=va;va.setDuration(p.getBoolean("reduce_motion",false)?0:Math.max(110,Math.min(250,(int)(Math.abs(end-delta)/Math.max(1,viewport.getWidth())*220))));va.setInterpolator(new PathInterpolator(.18f,.85f,.27f,1f));va.addUpdateListener(x->{float d=(float)x.getAnimatedValue();if(current!=null)current.setTranslationX(d);if(neighbor!=null)neighbor.setTranslationX(direction*viewport.getWidth()+d);Optics.invalidateLenses(viewport);});va.addListener(new AnimatorListenerAdapter(){public void onAnimationEnd(Animator a){if(advance){boolean same=page>=0&&page<pages.size()&&neighborPage>=0&&neighborPage<pages.size();if(same&&neighbor!=null){viewport.removeView(current);current=neighbor;current.setTranslationX(0);page=neighborPage;neighbor=null;settling=false;if(pageDots!=null){pageDots.setText(dots());pageDots.setContentDescription("Page "+(page+1)+" of "+pages.size());}pruneDetached();Optics.invalidateLenses(current);refreshBadges();}else{page=neighborPage;render();}}else{if(neighbor!=null)viewport.removeView(neighbor);neighbor=null;if(current!=null){current.setTranslationX(0);Optics.invalidateLenses(current);}settling=false;pruneDetached();}}});va.start();return true;}if(settling)return true;return super.dispatchTouchEvent(e);}
  void cancelTouch(MotionEvent e){MotionEvent cancel=MotionEvent.obtain(e);cancel.setAction(MotionEvent.ACTION_CANCEL);super.dispatchTouchEvent(cancel);cancel.recycle();}
- View clock(){LinearLayout l=vert();l.setGravity(Gravity.CENTER);TextView date=text(new SimpleDateFormat("EEEE, MMMM d",Locale.getDefault()).format(new Date()),14,true);date.setGravity(Gravity.CENTER);l.addView(date);GlassClock clock=new GlassClock(this);clock.setText(new SimpleDateFormat("HH:mm",Locale.getDefault()).format(new Date()));clock.setTextSize(65);clock.setGravity(Gravity.CENTER);clock.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));l.addView(clock,new LinearLayout.LayoutParams(-1,0,1));clocks.add(clock);l.setOnLongClickListener(v->{widgetOptions(null);return true;});clock.setOnLongClickListener(v->{widgetOptions(null);return true;});return l;}
+ View clock(){LinearLayout l=vert();l.setGravity(Gravity.CENTER);TextView date=text(new SimpleDateFormat("EEEE, MMMM d",Locale.getDefault()).format(new Date()),14,true);date.setGravity(Gravity.CENTER);l.addView(date);dates.add(date);GlassClock clock=new GlassClock(this);clock.setText(new SimpleDateFormat("HH:mm",Locale.getDefault()).format(new Date()));clock.setTextSize(65);clock.setGravity(Gravity.CENTER);clock.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));l.addView(clock,new LinearLayout.LayoutParams(-1,0,1));clocks.add(clock);l.setOnLongClickListener(v->{widgetOptions(null);return true;});clock.setOnLongClickListener(v->{widgetOptions(null);return true;});return l;}
  ArrayList<Widget> widgetsFor(int pg){ArrayList<Widget> out=new ArrayList<>();for(Widget w:widgets)if(w.page==pg)out.add(w);return out;}
  View today(){ScrollView sc=new ScrollView(this);LinearLayout l=vert();sc.addView(l);section(l,"Today");l.addView(clock(),new LinearLayout.LayoutParams(-1,dp(114)));ArrayList<Widget> ww=widgetsFor(-1);if(!ww.isEmpty()){section(l,"Widgets");for(Widget w:ww){View card=hosted(w);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(w.height+32));lp.topMargin=dp(9);l.addView(card,lp);}}l.addView(pill("+ Add widget",()->widgetPicker(-1)));return sc;}
  View stack(int pg,ArrayList<Widget> ww){int index=Math.floorMod(stacks.getOrDefault(pg,0),ww.size());Widget w=ww.get(index);Optics.Lens card=lens(27);LinearLayout l=vert();card.addView(l,new FrameLayout.LayoutParams(-1,-1));LinearLayout top=row();TextView title=text("Widgets  "+(index+1)+"/"+ww.size(),12,true);top.addView(title,new LinearLayout.LayoutParams(0,dp(28),1));top.addView(pill("‹",()->{stacks.put(pg,index-1);render();}));top.addView(pill("›",()->{stacks.put(pg,index+1);render();}));top.addView(pill("•••",()->widgetOptions(w)));l.addView(top);View v=widgetContent(w);l.addView(v,new LinearLayout.LayoutParams(-1,0,1));card.setOnTouchListener(new View.OnTouchListener(){float y;public boolean onTouch(View view,MotionEvent e){if(e.getActionMasked()==0)y=e.getY();if(e.getActionMasked()==1&&Math.abs(e.getY()-y)>dp(38)){stacks.put(pg,index+(e.getY()<y?1:-1));render();return true;}return true;}});return card;}

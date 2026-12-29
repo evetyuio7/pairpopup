@@ -50,11 +50,12 @@ jobs:
       - name: Core checks
         run: bash tools/check.sh
       - name: Compile
-        run: gradle :app:assembleDebug --stacktrace
+        run: bash tools/fixtures.sh
       - name: Build prior source with identical test signer
         run: |
           mkdir -p /tmp/caustic-previous
           git archive ed4c12f982b4b905271294cbba65ccaddff8d5db | tar -x -C /tmp/caustic-previous
+          python3 tools/instrument_previous.py /tmp/caustic-previous
           (cd /tmp/caustic-previous && gradle :app:assembleDebug --stacktrace)
           cp /tmp/caustic-previous/app/build/outputs/apk/debug/app-debug.apk Caustic-previous-test.apk
           signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
@@ -78,7 +79,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Caustic-upgrade-fixture
-          path: Caustic-previous-test.apk
+          path: |
+            Caustic-previous-test.apk
+            fixture.apk
+            test-license.txt
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:

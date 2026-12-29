@@ -1,6 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 adb wait-for-device
+measure_returns() {
+  local version="$1"
+  adb logcat -c
+  for attempt in 1 2 3; do
+    adb shell am start -W -a android.settings.SETTINGS
+    sleep 1
+    adb shell am start -W -n com.caustic.launcher/.Home -a android.intent.action.MAIN -c android.intent.category.HOME
+    sleep 1
+  done
+  adb logcat -d -s CausticPerf:I > "/tmp/returns-$version.txt"
+  sed "s/^/$version /" "/tmp/returns-$version.txt" | tee -a caustic-timings.txt
+}
+
 adb install Caustic-previous-test.apk
 adb shell am start -W -n com.caustic.launcher/.Home
 sleep 2
@@ -21,6 +34,13 @@ cat > /tmp/old-layout.xml <<'XML'
 </map>
 XML
 adb shell run-as com.caustic.launcher mkdir -p shared_prefs
+adb shell 'run-as com.caustic.launcher sh -c "cat > shared_prefs/caustic.xml"' < /tmp/old-layout.xml
+sed -e 's/name="initialized" value="true"/name="initialized" value="false"/' /tmp/old-layout.xml >/tmp/cold-layout.xml
+adb shell 'run-as com.caustic.launcher sh -c "cat > shared_prefs/caustic.xml"' </tmp/cold-layout.xml
+adb shell am start -W -n com.caustic.launcher/.Home
+sleep 3
+measure_returns 2.2
+adb shell am force-stop com.caustic.launcher
 adb shell 'run-as com.caustic.launcher sh -c "cat > shared_prefs/caustic.xml"' < /tmp/old-layout.xml
 adb install -r Caustic.apk
 adb shell run-as com.caustic.launcher cat shared_prefs/caustic.xml | grep -F 'name="refraction" value="117"'
@@ -97,17 +117,9 @@ adb shell am start -W -n com.caustic.launcher/.Home
 sleep 3
 adb shell run-as com.caustic.launcher cat shared_prefs/caustic.xml >/tmp/before.xml
 grep -q 'com.android.settings' /tmp/before.xml
-adb logcat -c
-for attempt in 1 2 3; do
-  adb shell am start -W -a android.settings.SETTINGS
-  sleep 1
-  adb shell am start -W -n com.caustic.launcher/.Home -a android.intent.action.MAIN -c android.intent.category.HOME
-  sleep 1
-done
-adb logcat -d -s CausticPerf:I > caustic-timings.txt
-cat caustic-timings.txt
-if grep -Eq 'app_list_full|shader_setup' caustic-timings.txt; then exit 1; fi
-test "$(grep -c 'interactive ms=' caustic-timings.txt)" -ge 3
+measure_returns 2.3
+if grep -Eq 'app_list_full|shader_setup' /tmp/returns-2.3.txt; then exit 1; fi
+test "$(grep -c 'interactive ms=' /tmp/returns-2.3.txt)" -ge 3
 for attempt in 1 2 3; do adb shell am start -W -n com.caustic.launcher/.Home; done
 adb shell am force-stop com.caustic.launcher
 adb shell am start -W -n com.caustic.launcher/.Home
@@ -120,6 +132,7 @@ def layout(path):
 before=layout('/tmp/before.xml')
 assert len(before)==3 and before==layout('/tmp/after.xml')
 PY
+python3 tools/emulator_checks.py
 adb logcat -d -s CausticOptics:E AndroidRuntime:E >> caustic-runtime.txt
 if grep -E 'AGSL unavailable|FATAL EXCEPTION' caustic-runtime.txt; then exit 1; fi
 echo 'PASS: three Settings returns, repeated Home intents and saved layout after process restart'
