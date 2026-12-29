@@ -1,7 +1,35 @@
 plugins { id 'com.android.application' }
+
+def proKey = providers.gradleProperty('causticPublicKey').orElse('').get()
+if (proKey) {
+    def spec = new java.security.spec.X509EncodedKeySpec(proKey.decodeBase64())
+    def key = java.security.KeyFactory.getInstance('EC').generatePublic(spec)
+    if (key.params.curve.field.fieldSize != 256 || proKey != key.encoded.encodeBase64().toString())
+        throw new GradleException('Expected a Base64 P-256 public key')
+}
+def timings = providers.gradleProperty('causticTimings').orElse('false').get().toBoolean()
+def preview = providers.gradleProperty('causticPreview').orElse('false').get().toBoolean()
 android {
- namespace 'com.caustic.launcher'
- compileSdk 35
- defaultConfig { applicationId 'com.caustic.launcher'; minSdk 33; targetSdk 35; versionCode 5; versionName '2.2' }
- compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    namespace 'com.caustic.launcher'
+    compileSdk 35
+    buildFeatures { buildConfig true }
+    defaultConfig {
+        applicationId preview ? 'com.caustic.launcher.preview' : 'com.caustic.launcher'
+        manifestPlaceholders = [launcherName: preview ? 'Caustic Preview' : 'Caustic']
+        minSdk 33
+        targetSdk 35
+        versionCode 6
+        versionName '2.3'
+        buildConfigField 'String', 'PRO_PUBLIC_KEY', '"' + proKey + '"'
+        buildConfigField 'boolean', 'TIMINGS', timings.toString()
+    }
+    buildTypes {
+        debug { buildConfigField 'boolean', 'TIMINGS', 'true' }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+tasks.matching { it.name == 'preReleaseBuild' }.configureEach {
+    doFirst {
+        if (!proKey) throw new GradleException('Configure -PcausticPublicKey for the offline Pro issuer. See RELEASE.md.')
+    }
 }

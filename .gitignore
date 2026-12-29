@@ -2,3 +2,8 @@
 /local.properties
 **/build/
 *.keystore
+
+*.p12
+*.jks
+*.pem
+*.key

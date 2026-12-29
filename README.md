@@ -1,4 +1,4 @@
-# Caustic 1.0
+# Caustic 2.3
 A ground-up, original Android home launcher (replaces the contents of the glass-launcher branch, preserving Git history). No Apple assets or user reference recordings are distributed. Android 13+, Java 17.
 ## Clear optics
 RuntimeShader AGSL samples Caustic's own wallpaper shader at displaced coordinates using a rounded signed-distance field, edge normals, variable bevel depth, small RGB dispersion, and directional specular highlight. No frosted blur in the glass material. Live sample location updates while page views move. Icon shell, dock, folder, search bar and category cards share the renderer. Sliders tune refraction and reflection. Original wallpapers and local photo picker. A reported GPU fallback uses translucency if AGSL fails; not described as equivalent. Lenses sample the wallpaper, not other windows or nested composited content. No system-wide modification.
@@ -7,7 +7,7 @@ Four-column portrait Home, fixed dock, sparse positions, interactive page draggi
 ## Limitations
 The material approximates real optical glass but is not Apple's private compositor. Nested glass samples the wallpaper rather than the already-composited UI; 120 FPS not measured or guaranteed. Third-party widgets and OS animation behavior depend on device/provider. Widget area occupies a stack at the top of a page, not arbitrary grid rectangles. Not a full iOS Control Center, lock screen or system UI. Some Android icons contain inseparable baked backgrounds; colored mode preserves original art. The settings panel is accessed by long-pressing empty Home space > Customize, or via Today/Library. A different package from GlassHome, so existing GlassHome configurations are not migrated; old launcher can be uninstalled manually.
 ## Build
-AGP 8.7.3, Gradle 8.9, SDK35. CI compiles, produces APK and source, tests startup and search, checks log for shader compilation error. Test on actual device for visuals and performance.
+AGP 8.10.1, Gradle 8.13, SDK35. CI compiles, produces APK and source, tests startup and search, checks log for shader compilation error. Test on actual device for visuals and performance.
 
 ## 1.1
 Reject nearly solid monochrome silhouettes and show original artwork when a clean glyph is unavailable. Per-app original-icon override. Always-visible customization gear, first-run default Home prompt, explicit default launcher setting, Android standard chooser. Keep only selected apps on Home/dock while all remain in library/search; new installs default library-only. Edit mode has page drop targets, dock swaps, folder drops and tap-to-move slots. Normal Home-to-Home swipes reuse the existing destination view and dock instead of reconstructing every view. Balanced GPU quality uses one displaced wallpaper sample (still live refraction); High enables edge RGB separation. Smaller cached icon artwork and reduced badge UI writes. Performance improvement is not measured on REDMAGIC. Existing compatible installations retain layout/preferences; debug certificate may vary.
@@ -24,3 +24,8 @@ The workflow builds the actual 1.1 source using the same signer as 2.0, then the
 Custom glass list popups also cover wallpaper, appearance, tint, folder selection, app selection, widget gallery/options, backup menu and page chooser. Android's system dialogs and some native confirmations remain unchanged.
 
 2.2: no-card refractive clock digits, reversible opt-in stronger icon extraction with preview, explicit appearance-only file export. No automatic cross-app data access. Original fallback remains. Experimental icon flags included in layout backup.
+
+## 2.3
+Free includes Clear and original color icons, AGSL, glass dock, app library, folders, editing, search, wallpaper, badges and widgets. Pro adds optics sliders, high-quality RGB dispersion, dark and tinted styles, a Home notification island and per-app notification center, and backup / restore. The unlock is a single US$4.99 purchase handled by the distributor. Both tiers use the same lifecycle, performance controller and cache.
+
+See [RELEASE.md](RELEASE.md) for the offline key issuer, signed release steps and phone checks. The CI debug artifact is for tests only.

@@ -1,7 +1,7 @@
 name: Build Caustic APK
 on:
   push:
-    branches: [glass-launcher]
+    branches: [glass-launcher, caustic-fast-home]
   workflow_dispatch:
     inputs:
       require_persistent_signing:
@@ -29,7 +29,7 @@ jobs:
           fi
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '8.13'
       - name: Restore private signing key
         env:
           CAUSTIC_KEYSTORE_B64: ${{ secrets.CAUSTIC_KEYSTORE_B64 }}
@@ -47,12 +47,14 @@ jobs:
           else
             echo 'TEST ONLY: ephemeral debug key; updates NOT guaranteed' > signing-mode.txt
           fi
+      - name: Core checks
+        run: bash tools/check.sh
       - name: Compile
         run: gradle :app:assembleDebug --stacktrace
       - name: Build prior source with identical test signer
         run: |
           mkdir -p /tmp/caustic-previous
-          git archive d98b84b4df6ca6dbd8fc03c448211f428f827330 | tar -x -C /tmp/caustic-previous
+          git archive ed4c12f982b4b905271294cbba65ccaddff8d5db | tar -x -C /tmp/caustic-previous
           (cd /tmp/caustic-previous && gradle :app:assembleDebug --stacktrace)
           cp /tmp/caustic-previous/app/build/outputs/apk/debug/app-debug.apk Caustic-previous-test.apk
           signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
@@ -63,8 +65,8 @@ jobs:
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk Caustic.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs Caustic.apk > signing-certificate.txt
-          gradle wrapper --gradle-version 8.9
-          zip -q -r Caustic-source.zip app/src app/build.gradle build.gradle settings.gradle gradle.properties gradlew gradlew.bat gradle README.md .github/workflows/build.yml smoke-test.sh
+          gradle wrapper --gradle-version 8.13
+          zip -q -r Caustic-source.zip app/src app/build.gradle build.gradle settings.gradle gradle.properties gradlew gradlew.bat gradle README.md RELEASE.md tools .github/workflows/build.yml smoke-test.sh
       - uses: actions/upload-artifact@v4
         with:
           name: Caustic-APK
@@ -114,5 +116,7 @@ jobs:
           path: |
             caustic-home.png
             caustic-search.png
+            caustic-customize.png
+            caustic-timings.txt
             caustic-runtime.txt
           if-no-files-found: warn

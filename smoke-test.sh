@@ -87,3 +87,39 @@ grep -F 'Settings' /tmp/caustic-search.xml
 adb logcat -d -s CausticOptics:E AndroidRuntime:E > caustic-runtime.txt
 if grep -E 'AGSL unavailable|FATAL EXCEPTION' caustic-runtime.txt; then exit 1; fi
 echo 'PASS: launcher starts, search accepts input, no logged shader error.'
+
+# Only for the CI emulator. Exercise singleTask Home with a populated layout in a fresh process.
+adb shell input keyevent 4
+adb shell am force-stop com.caustic.launcher
+sed -e 's/name="initialized" value="true"/name="initialized" value="false"/' /tmp/old-layout.xml >/tmp/cold-layout.xml
+adb shell 'run-as com.caustic.launcher sh -c "cat > shared_prefs/caustic.xml"' </tmp/cold-layout.xml
+adb shell am start -W -n com.caustic.launcher/.Home
+sleep 3
+adb shell run-as com.caustic.launcher cat shared_prefs/caustic.xml >/tmp/before.xml
+grep -q 'com.android.settings' /tmp/before.xml
+adb logcat -c
+for attempt in 1 2 3; do
+  adb shell am start -W -a android.settings.SETTINGS
+  sleep 1
+  adb shell am start -W -n com.caustic.launcher/.Home -a android.intent.action.MAIN -c android.intent.category.HOME
+  sleep 1
+done
+adb logcat -d -s CausticPerf:I > caustic-timings.txt
+cat caustic-timings.txt
+if grep -Eq 'app_list_full|shader_setup' caustic-timings.txt; then exit 1; fi
+test "$(grep -c 'interactive ms=' caustic-timings.txt)" -ge 3
+for attempt in 1 2 3; do adb shell am start -W -n com.caustic.launcher/.Home; done
+adb shell am force-stop com.caustic.launcher
+adb shell am start -W -n com.caustic.launcher/.Home
+sleep 3
+adb shell run-as com.caustic.launcher cat shared_prefs/caustic.xml >/tmp/after.xml
+python3 - <<'PY'
+import xml.etree.ElementTree as ET
+def layout(path):
+    return {n.get('name'):n.text for n in ET.parse(path).getroot() if n.get('name') in ('pages','dock','folders')}
+before=layout('/tmp/before.xml')
+assert len(before)==3 and before==layout('/tmp/after.xml')
+PY
+adb logcat -d -s CausticOptics:E AndroidRuntime:E >> caustic-runtime.txt
+if grep -E 'AGSL unavailable|FATAL EXCEPTION' caustic-runtime.txt; then exit 1; fi
+echo 'PASS: three Settings returns, repeated Home intents and saved layout after process restart'
